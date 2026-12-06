@@ -1289,7 +1289,7 @@ export default function Dashboard() {
             label = `TAFB: ≤${value}hrs`;
             break;
           case 'efficiency':
-            label = `Efficiency: ≥${value}`;
+            label = `C/B: ≥${Number(value).toFixed(2)}`;
             break;
           case 'averageDailyCreditMin':
             label = `Credit/day: ≥${formatDuration(decimalHoursToMinutes(Number(value)), ':')}`;

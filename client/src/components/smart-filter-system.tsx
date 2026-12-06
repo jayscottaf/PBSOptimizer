@@ -27,6 +27,7 @@ import { cn } from '@/lib/utils';
 import { format } from 'date-fns';
 import { PBS_FILTER_FIELDS } from '@shared/pbsFilterLabels';
 import { highCreditPerDayCutoff } from '@/lib/credit-per-day';
+import { creditBlockBands } from '@shared/credit-block';
 import { decimalHoursToMinutes, formatDuration } from '@shared/durations';
 interface FilterOption {
   key: string;
@@ -434,6 +435,12 @@ export function SmartFilterSystem({
     () => highCreditPerDayCutoff(pairings),
     [pairings]
   );
+  // Likewise C/B: the package's best quarter (green in the table), not a
+  // fixed 1.30, since typical ratios differ by base, fleet and month.
+  const ratioCutoff = useMemo(
+    () => creditBlockBands(pairings)?.high ?? null,
+    [pairings]
+  );
   const allQuickFilters: Array<{
     key: QuickFilterKey;
     label: string;
@@ -450,7 +457,15 @@ export function SmartFilterSystem({
         'Trips paying the most credit for each day away: about the top quarter of this bid package',
     },
     { key: 'multiDay', label: 'Multi-Day' },
-    { key: 'excellentRatio', label: 'Excellent C/B (≥1.30)' },
+    {
+      key: 'excellentRatio',
+      label:
+        ratioCutoff === null
+          ? 'High C/B'
+          : `High C/B (≥${ratioCutoff.toFixed(2)})`,
+      title:
+        'Trips paying the most credit per hour flown: about the top quarter of this bid package',
+    },
   ];
 
   const [quickFilterKeys, setQuickFilterKeys] = useState<QuickFilterKey[]>([]);
@@ -613,7 +628,7 @@ export function SmartFilterSystem({
       );
     }
     return activeFilters.some(
-      f => f.key === 'efficiency' && Number(f.value) === 1.3
+      f => f.key === 'efficiency' && Number(f.value) === ratioCutoff
     );
   };
 
@@ -633,7 +648,8 @@ export function SmartFilterSystem({
       newFilters.pairingDaysMin = active ? undefined : 2;
       newFilters.pairingDaysMax = undefined;
     } else if (key === 'excellentRatio') {
-      newFilters.efficiency = active ? undefined : 1.3;
+      if (ratioCutoff === null) return;
+      newFilters.efficiency = active ? undefined : ratioCutoff;
     }
     onFiltersChange(newFilters);
   };
