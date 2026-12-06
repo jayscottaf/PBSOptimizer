@@ -146,11 +146,13 @@ const filterOptions: FilterOption[] = [
     // App-computed insight, not a NAVBLUE bid property — labeled as such
     label: 'Credit/Block Ratio (App insight)',
     dataOptions: [
-      { value: 1.3, label: 'Excellent (≥1.30)', filterKey: 'efficiency' },
-      { value: 1.2, label: 'Very Good (≥1.20)', filterKey: 'efficiency' },
-      { value: 1.1, label: 'Good (≥1.10)', filterKey: 'efficiency' },
-      { value: 1.0, label: 'Average (≥1.00)', filterKey: 'efficiency' },
-      { value: 0.9, label: 'Below Average (≥0.90)', filterKey: 'efficiency' },
+      // Plain numbers: whether a ratio is good depends on the package (see
+      // the High C/B chip and table colours), so no fixed quality words.
+      { value: 1.3, label: '≥1.30', filterKey: 'efficiency' },
+      { value: 1.2, label: '≥1.20', filterKey: 'efficiency' },
+      { value: 1.1, label: '≥1.10', filterKey: 'efficiency' },
+      { value: 1.0, label: '≥1.00', filterKey: 'efficiency' },
+      { value: 0.9, label: '≥0.90', filterKey: 'efficiency' },
     ],
   },
 ];
