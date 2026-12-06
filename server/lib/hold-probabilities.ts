@@ -5,6 +5,10 @@ import type {
   User,
 } from '../../shared/schema';
 import { HoldProbabilityCalculator } from '../holdProbabilityCalculator';
+import {
+  creditPerDay,
+  highCreditPerDayCutoff,
+} from '../../shared/credit-per-day';
 
 export type HoldPairing = Omit<
   Pairing,
@@ -72,8 +76,14 @@ export function personalizeHoldProbabilities<T extends HoldPairing>(
 }
 
 export function pairingStatistics(
-  rows: Pick<Pairing, 'creditHours' | 'blockHours' | 'holdProbability'>[]
+  rows: Pick<
+    Pairing,
+    'creditHours' | 'blockHours' | 'holdProbability' | 'pairingDays'
+  >[]
 ) {
+  // "High credit" is credit per day in the best quarter of these trips, as
+  // on the client's High Credit/Day chip (total credit only ranks length).
+  const creditPerDayCutoff = highCreditPerDayCutoff(rows);
   const statistics = {
     likelyToHold: 0,
     highCredit: 0,
@@ -81,7 +91,8 @@ export function pairingStatistics(
   };
   for (const row of rows) {
     if ((row.holdProbability ?? 0) >= 70) statistics.likelyToHold++;
-    if (Number(row.creditHours) >= 18) statistics.highCredit++;
+    if (creditPerDayCutoff !== null && creditPerDay(row) >= creditPerDayCutoff)
+      statistics.highCredit++;
     if (Number(row.blockHours) > 0) {
       const ratio = Number(row.creditHours) / Number(row.blockHours);
       statistics.ratioBreakdown[

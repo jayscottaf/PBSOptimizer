@@ -1,4 +1,5 @@
 import { maxLayoverMinutes } from '@/lib/layover';
+import { creditPerDay } from '@/lib/credit-per-day';
 
 /** Pure KPI calculations over the client-side pairing list. */
 
@@ -13,20 +14,17 @@ export function countLikelyToHold(
   pairings: PairingLike[],
   minPct = 70
 ): number {
-  return pairings.filter(
-    p => Number(p.holdProbability ?? 0) >= minPct
-  ).length;
+  return pairings.filter(p => Number(p.holdProbability ?? 0) >= minPct).length;
 }
 
-/** Delta HH.MM strings ("18.30" = 18h30m) — compare on the raw number,
- *  which preserves ordering for valid minute values (< .60). */
+/** Trips at or above the package's high credit-per-day cutoff (see
+ *  highCreditPerDayCutoff); none when there is no cutoff yet. */
 export function countHighCredit(
   pairings: PairingLike[],
-  minCredit = 18
+  cutoff: number | null
 ): number {
-  return pairings.filter(
-    p => parseFloat(String(p.creditHours ?? '0')) >= minCredit
-  ).length;
+  if (cutoff === null) return 0;
+  return pairings.filter(p => creditPerDay(p) >= cutoff).length;
 }
 
 export function countLongLayover(

@@ -105,7 +105,7 @@ import { purgeUserCache, getCacheInfo } from '@/lib/offlineCache';
 import { api } from '@/lib/api';
 import { filterFieldMeta } from '@shared/pbsFilterLabels';
 import { maxLayoverMinutes } from '@/lib/layover';
-import { creditPerDay } from '@/lib/credit-per-day';
+import { creditPerDay, highCreditPerDayCutoff } from '@/lib/credit-per-day';
 import { detectConflicts, type ConflictInfo } from '@/lib/conflictDetection';
 import {
   Dialog,
@@ -776,6 +776,13 @@ export default function Dashboard() {
   );
 
   // Calculate full dataset statistics when using offline cache
+  // One "high credit/day" bar for the whole package, shared by the filter
+  // chip, the Home tile and the stats panel so their counts agree.
+  const creditPerDayCutoff = React.useMemo(
+    () => highCreditPerDayCutoff(fullLocal),
+    [fullLocal]
+  );
+
   const effectiveStatistics = React.useMemo(() => {
     if (pairingsResponse) {
       // Helper function to parse hours safely
@@ -793,9 +800,10 @@ export default function Dashboard() {
         typeof value === 'number' ? value : parseFloat(String(value)) || 0;
 
       // Calculate stats from full dataset
-      const highCredit = fullLocal.filter(
-        p => parseHours(p.creditHours) >= 18
-      ).length;
+      const highCredit =
+        creditPerDayCutoff === null
+          ? 0
+          : fullLocal.filter(p => creditPerDay(p) >= creditPerDayCutoff).length;
       const likelyToHold = fullLocal.filter(
         p => getHoldProb(p.holdProbability) >= 70
       ).length;
@@ -832,7 +840,7 @@ export default function Dashboard() {
     }
 
     return undefined;
-  }, [fullLocal, pairingsResponse]);
+  }, [fullLocal, pairingsResponse, creditPerDayCutoff]);
 
   // Debug logs removed after verification
 
@@ -1856,6 +1864,7 @@ export default function Dashboard() {
                           />
                           <KpiStrip
                             pairings={displayPairings || []}
+                            creditPerDayCutoff={creditPerDayCutoff}
                             bidPackage={latestBidPackage}
                             seniorityPercentile={displayedPercentile}
                             position={viewedCategory.position}
@@ -1875,6 +1884,7 @@ export default function Dashboard() {
                             bidPackage={latestBidPackage}
                             position={viewedCategory.position}
                             statistics={effectiveStatistics}
+                            creditPerDayCutoff={creditPerDayCutoff}
                             bidPackageStats={bidPackageStats}
                             onTripLengthFilter={handleTripLengthFilter}
                           />

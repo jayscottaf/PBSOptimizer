@@ -1,5 +1,5 @@
 import { hasRedeye } from '@/lib/pbsDerivations';
-import { pct } from '@/lib/packageStats';
+import { countHighCredit, pct } from '@/lib/packageStats';
 import { decimalHoursToMinutes, formatDuration } from '@shared/durations';
 import { findBidCategoryParameters } from '@shared/bid-package-parameters';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -64,6 +64,8 @@ interface StatsPanelProps {
     checkInStations?: Array<{ station: string; count: number }>;
   } | null;
   onTripLengthFilter?: (days: number) => void;
+  /** Package-wide high credit/day bar (decimal hours), as on the chip. */
+  creditPerDayCutoff?: number | null;
 }
 
 interface ComputedStats {
@@ -87,6 +89,7 @@ export function StatsPanel({
   statistics,
   bidPackageStats,
   onTripLengthFilter,
+  creditPerDayCutoff = null,
 }: StatsPanelProps) {
   const stats = useMemo<ComputedStats>(() => {
     if (!pairings || !Array.isArray(pairings) || pairings.length === 0) {
@@ -126,7 +129,7 @@ export function StatsPanel({
     // Prefer backend-provided statistics when available; otherwise calculate from current page
     const highCreditCount =
       statistics?.highCredit ??
-      pairings.filter(p => parseHours(p.creditHours) >= 18).length;
+      countHighCredit(pairings as any[], creditPerDayCutoff);
     const getHoldProb = (value: any): number =>
       typeof value === 'number' ? value : parseFloat(String(value)) || 0;
     const likelyToHoldCount =
@@ -305,7 +308,12 @@ export function StatsPanel({
       pairingTypeBreakdown,
       layoverCities,
     };
-  }, [pairings, statistics, bidPackageStats]);
+  }, [pairings, statistics, bidPackageStats, creditPerDayCutoff]);
+
+  const highCreditLabel =
+    creditPerDayCutoff === null
+      ? 'High credit/day'
+      : `High credit/day (${formatDuration(decimalHoursToMinutes(creditPerDayCutoff), ':')}+)`;
 
   // Prefer whole-package layover stats from the backend; fall back to the
   // per-page computation above when they haven't loaded yet.
@@ -698,7 +706,7 @@ export function StatsPanel({
               {stats.highCredit}
             </div>
             <div className="text-xs lg:text-sm text-muted-foreground">
-              High Credit (18+ hrs)
+              {highCreditLabel}
             </div>
           </div>
         </div>
@@ -942,7 +950,7 @@ export function StatsPanel({
               {stats.highCredit}
             </div>
             <div className="text-xs lg:text-sm text-muted-foreground">
-              High Credit (18+ hrs)
+              {highCreditLabel}
             </div>
           </div>
         </div>

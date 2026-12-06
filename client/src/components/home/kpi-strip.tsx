@@ -8,9 +8,12 @@ import {
   pct,
 } from '@/lib/packageStats';
 import { findBidCategoryParameters } from '@shared/bid-package-parameters';
+import { decimalHoursToMinutes, formatDuration } from '@shared/durations';
 
 interface KpiStripProps {
   pairings: any[];
+  /** Package-wide high credit/day bar (decimal hours), as on the chip. */
+  creditPerDayCutoff?: number | null;
   bidPackage: any | null;
   seniorityPercentile: number | string | null | undefined;
   position?: 'A' | 'B';
@@ -48,6 +51,7 @@ function KpiCard({ icon: Icon, value, label, context }: KpiCardProps) {
 /** One-row answer to "what's in this package for me?" */
 export function KpiStrip({
   pairings,
+  creditPerDayCutoff = null,
   bidPackage,
   seniorityPercentile,
   position,
@@ -55,7 +59,7 @@ export function KpiStrip({
 }: KpiStripProps) {
   const total = pairings.length;
   const hold = countLikelyToHold(pairings);
-  const highCredit = countHighCredit(pairings);
+  const highCredit = countHighCredit(pairings, creditPerDayCutoff);
   const longLayovers = countLongLayover(pairings);
   const withoutHistory = pairings.some(p =>
     p.holdProbabilityReasoning?.some((reason: string) =>
@@ -143,8 +147,12 @@ export function KpiStrip({
         <KpiCard
           icon={TrendingUp}
           value={String(highCredit)}
-          label={<Term term="credit">High credit</Term>}
-          context={`${pct(highCredit, total)} pay 18h+ credit`}
+          label={<Term term="credit per day">High credit/day</Term>}
+          context={
+            creditPerDayCutoff === null
+              ? 'Best-paying trips for each day away'
+              : `${pct(highCredit, total)} of results pay ${formatDuration(decimalHoursToMinutes(creditPerDayCutoff), ':')}+ a day`
+          }
         />
         <KpiCard
           icon={MoonStar}
