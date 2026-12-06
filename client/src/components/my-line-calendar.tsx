@@ -44,6 +44,9 @@ export function MyLineCalendar({ userId, line: initialLine, report }: Props) {
   const [seniority, setSeniority] = useState('');
   const [busy, setBusy] = useState(false);
   const [added, setAdded] = useState(false);
+  // Seniority numbers move month to month, so the profile's number can be
+  // another pilot's line on this report; the pilot can always look up theirs.
+  const [changing, setChanging] = useState(false);
 
   const findLine = async () => {
     const number = Number(seniority);
@@ -52,6 +55,8 @@ export function MyLineCalendar({ userId, line: initialLine, report }: Props) {
     try {
       const found = await api.getWideLine({ ...report, seniority: number });
       setLine(found);
+      setChanging(false);
+      setAdded(false);
       setSelected(new Set(found.items.map((_, index) => index)));
     } catch (error) {
       toast({
@@ -108,13 +113,14 @@ export function MyLineCalendar({ userId, line: initialLine, report }: Props) {
     }
   };
 
-  if (!line) {
+  if (!line || changing) {
     return (
       <div className="space-y-2 rounded-lg border p-3 text-left text-sm">
         <p className="font-medium">Add your line to the calendar</p>
         <p className="text-xs text-muted-foreground">
-          Your profile&apos;s seniority isn&apos;t on this report. Enter the
-          seniority number shown beside your name on it.
+          {line
+            ? 'Enter the seniority number shown beside your name on this report.'
+            : "Your profile's seniority isn't on this report. Enter the seniority number shown beside your name on it."}
         </p>
         <div className="flex gap-2">
           <Input
@@ -135,6 +141,16 @@ export function MyLineCalendar({ userId, line: initialLine, report }: Props) {
             <Search className="h-4 w-4" /> Find
           </Button>
         </div>
+        {line && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="min-h-10"
+            onClick={() => setChanging(false)}
+          >
+            Back to seniority {line.seniority}
+          </Button>
+        )}
       </div>
     );
   }
@@ -143,12 +159,25 @@ export function MyLineCalendar({ userId, line: initialLine, report }: Props) {
   return (
     <div className="space-y-3 rounded-lg border p-3 text-left text-sm">
       <div>
-        <p className="font-medium">
-          Your {line.month} {line.year} line · seniority {line.seniority}
-        </p>
+        <div className="flex items-start justify-between gap-2">
+          <p className="font-medium">
+            {line.month} {line.year} line for seniority {line.seniority}
+          </p>
+          <Button
+            variant="link"
+            className="h-auto min-h-10 shrink-0 p-0 text-xs"
+            onClick={() => {
+              setSeniority('');
+              setChanging(true);
+            }}
+          >
+            Not your line?
+          </Button>
+        </div>
         <p className="text-xs text-muted-foreground">
-          Choose what to put on your calendar. Training, reserve and vacation
-          count toward credit, days off and trip conflicts.
+          Seniority numbers change month to month: check {line.seniority} is the
+          number beside your name on this report. Then choose what to put on
+          your calendar.
         </p>
       </div>
       <ul className="space-y-1.5">
