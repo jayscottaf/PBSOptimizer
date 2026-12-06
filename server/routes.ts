@@ -65,6 +65,7 @@ import {
   type WideScheduleEvent,
 } from './wideScheduleParser';
 import { buildLineCalendarItems } from './lib/wide-line-calendar';
+import { byPeriodNewestFirst } from '../shared/months';
 import {
   expandOperatingDates,
   periodMonthNumber,
@@ -730,9 +731,11 @@ export async function registerRoutes(app: Express) {
       const packageMonthYears = new Set(
         packages.map(p => `${normalizeMonth(p.month)}-${p.year}`)
       );
-      const missingPackageMonths = historyMonths.filter(
-        h => !packageMonthYears.has(`${normalizeMonth(h.month)}-${h.year}`)
-      );
+      const missingPackageMonths = historyMonths
+        .filter(
+          h => !packageMonthYears.has(`${normalizeMonth(h.month)}-${h.year}`)
+        )
+        .sort(byPeriodNewestFirst);
 
       res.json({
         bidPackages: {
@@ -1583,9 +1586,10 @@ export async function registerRoutes(app: Express) {
           bidHistory.base,
           bidHistory.aircraft
         )
-        .orderBy(sql`${bidHistory.year} desc`, sql`${bidHistory.month} desc`);
+        ;
 
-      res.json(reports);
+      // Months are text, so SQL ordering was alphabetical (SEP before DEC).
+      res.json(reports.sort(byPeriodNewestFirst));
     } catch (error) {
       console.error('Error fetching reasons reports:', error);
       res.status(500).json({ message: 'Failed to fetch reasons reports' });

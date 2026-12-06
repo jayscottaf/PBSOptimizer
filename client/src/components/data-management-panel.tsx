@@ -15,6 +15,8 @@ import {
 } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from '@/hooks/use-toast';
+import { parseAircraftCode } from '@shared/aircraft';
+import { byPeriodNewestFirst } from '@shared/months';
 
 interface UploadedReport {
   month: string;
@@ -222,13 +224,34 @@ export function DataManagementPanel({
   };
 
   // Check if a reasons report has a matching bid package
+  // Reports and packages spell fleets differently ("220-B" vs "220"), so
+  // categories compare on base + fleet type.
+  const sameCategory = (
+    a: { base: string; aircraft: string },
+    b: { base: string; aircraft: string }
+  ) =>
+    a.base.toUpperCase() === b.base.toUpperCase() &&
+    parseAircraftCode(a.aircraft).baseType ===
+      parseAircraftCode(b.aircraft).baseType;
+
   const hasMatchingBidPackage = (report: UploadedReport) => {
     return bidPackages.list.some(
       pkg =>
         normalizeMonth(pkg.month) === normalizeMonth(report.month) &&
-        pkg.year === report.year
+        pkg.year === report.year &&
+        sameCategory(pkg, report)
     );
   };
+
+  // Newest report in the current package's category first, then the rest of
+  // that category, then other categories — each newest first.
+  const orderedReports = [...reasonsReports].sort(byPeriodNewestFirst);
+  const reports = currentPackage
+    ? [
+        ...orderedReports.filter(r => sameCategory(r, currentPackage)),
+        ...orderedReports.filter(r => !sameCategory(r, currentPackage)),
+      ]
+    : orderedReports;
 
   const togglePackage = (id: number) => {
     const newExpanded = new Set(expandedPackages);
@@ -551,7 +574,7 @@ export function DataManagementPanel({
           ) : (
             <div className="space-y-2">
               {/* Show first report always */}
-              {reasonsReports.slice(0, 1).map((report, idx) => {
+              {reports.slice(0, 1).map((report, idx) => {
                 const isLinked = hasMatchingBidPackage(report);
                 return (
                   <div
@@ -596,15 +619,15 @@ export function DataManagementPanel({
               })}
 
               {/* Other reports - Collapsible */}
-              {reasonsReports.length > 1 && (
+              {reports.length > 1 && (
                 <>
                   <button
                     onClick={() => setShowAllReports(!showAllReports)}
                     className="w-full flex items-center justify-between p-2 text-sm text-muted-foreground hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg transition-colors"
                   >
                     <span>
-                      {reasonsReports.length - 1} other report
-                      {reasonsReports.length > 2 ? 's' : ''}
+                      {reports.length - 1} other report
+                      {reports.length > 2 ? 's' : ''}
                     </span>
                     <ChevronDown
                       className={`h-4 w-4 transition-transform ${showAllReports ? 'rotate-180' : ''}`}
@@ -613,7 +636,7 @@ export function DataManagementPanel({
 
                   {showAllReports && (
                     <div className="space-y-2 pl-2 border-l-2 border-border">
-                      {reasonsReports.slice(1).map((report, idx) => {
+                      {reports.slice(1).map((report, idx) => {
                         const isLinked = hasMatchingBidPackage(report);
                         return (
                           <div
