@@ -111,6 +111,7 @@ import {
   highCreditPerDayCutoff,
 } from '@/lib/credit-per-day';
 import { creditBlockBands } from '@shared/credit-block';
+import { readSavedView, writeSavedView } from '@/lib/saved-view';
 import { detectConflicts, type ConflictInfo } from '@/lib/conflictDetection';
 import {
   Dialog,
@@ -147,6 +148,10 @@ const EMPTY_ARRAY: any[] = [];
 
 export default function Dashboard() {
   const { theme, setTheme } = useTheme();
+  // Filters, sort and "hide conflicts" saved in this browser, so a refresh
+  // or a new upload doesn't wipe them; only "Clear all" does.
+  const [savedView] = useState(readSavedView);
+  const viewRestored = useRef(false);
   const [filters, setFilters] = useState<SearchFilters>({});
   const filtersRef = useRef<SearchFilters>({});
   const [debouncedFilters, setDebouncedFilters] = useState<SearchFilters>({});
@@ -157,7 +162,9 @@ export default function Dashboard() {
   const [reviewDraft, setReviewDraft] = useState('');
   const [showFilters, setShowFilters] = useState(false);
   const [showQuickStats, setShowQuickStats] = useState(false);
-  const [hideConflicts, setHideConflicts] = useState(false);
+  const [hideConflicts, setHideConflicts] = useState(
+    savedView?.hideConflicts ?? false
+  );
   const [filterResetKey, setFilterResetKey] = useState(0);
   const [pairingPage, setPairingPage] = useState(1);
   const resultsCardRef = useRef<HTMLDivElement>(null);
@@ -443,9 +450,11 @@ export default function Dashboard() {
   );
   const [isComparisonOpen, setIsComparisonOpen] = useState(false);
   const [sortColumn, setSortColumn] = useState<string | null>(
-    'holdProbability'
+    savedView?.sortColumn ?? 'holdProbability'
   );
-  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
+  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>(
+    savedView?.sortDirection ?? 'desc'
+  );
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
   const validCategory =
@@ -1347,6 +1356,24 @@ export default function Dashboard() {
     // stale selection count after the query itself has been cleared.
     setFilterResetKey(k => k + 1);
   };
+
+  // Save the view whenever it changes (after the saved one is restored, so
+  // the empty first render can't overwrite it).
+  useEffect(() => {
+    if (!viewRestored.current) return;
+    writeSavedView({ filters, sortColumn, sortDirection, hideConflicts });
+  }, [filters, sortColumn, sortDirection, hideConflicts]);
+
+  // Restore saved filters once, through the normal path so their chips and
+  // labels are rebuilt.
+  useEffect(() => {
+    if (viewRestored.current) return;
+    viewRestored.current = true;
+    if (savedView && Object.keys(savedView.filters).length > 0) {
+      handleFiltersChange(savedView.filters as SearchFilters);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleTripLengthFilter = (days: number) => {
     setFilters(prev => ({

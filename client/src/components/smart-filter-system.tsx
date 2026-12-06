@@ -203,6 +203,14 @@ const pbsRangeFields: Array<{
   },
 ];
 
+// Every filter key with a typed input in the PBS Filters section.
+const PBS_INPUT_KEYS = new Set([
+  ...pbsRangeFields.flatMap(field => [field.minKey, field.maxKey]),
+  'checkInStations',
+  'excludeCheckInStations',
+  'excludeLayoverCities',
+]);
+
 // Special filter for layover locations - will be populated dynamically
 const layoverFilterOption: FilterOption = {
   key: 'layoverLocations',
@@ -271,9 +279,26 @@ export function SmartFilterSystem({
   // this, the "N selected" button here would keep showing a stale count
   // after the underlying filter was already cleared elsewhere.
   useEffect(() => {
-    const stillActive = activeFilters.some(f => f.key === 'preferredDaysOff');
-    if (!stillActive && selectedDaysOff.length > 0) {
+    const active = activeFilters.find(f => f.key === 'preferredDaysOff');
+    if (!active && selectedDaysOff.length > 0) {
       setSelectedDaysOff([]);
+    }
+    // Filters restored from the last visit arrive here, not via a click.
+    if (active && Array.isArray(active.value) && selectedDaysOff.length === 0) {
+      setSelectedDaysOff(active.value as Date[]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeFilters]);
+
+  // Same for the Layovers In picker: follow the filter when it's set or
+  // cleared from outside (restored filters, a chip's X).
+  useEffect(() => {
+    const active = activeFilters.find(f => f.key === 'layoverLocations');
+    const cities = Array.isArray(active?.value)
+      ? (active.value as string[])
+      : [];
+    if (cities.join('|') !== selectedLayovers.join('|')) {
+      setSelectedLayovers(cities);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeFilters]);
@@ -498,6 +523,17 @@ export function SmartFilterSystem({
           next[key] = '';
           changed = true;
         }
+      }
+      // Fill empty inputs for PBS filters restored from the last visit.
+      for (const filter of activeFilters) {
+        if (!PBS_INPUT_KEYS.has(filter.key)) continue;
+        if (filter.key === focusedPbs.current?.key || next[filter.key]) {
+          continue;
+        }
+        next[filter.key] = Array.isArray(filter.value)
+          ? filter.value.join(', ')
+          : String(filter.value);
+        changed = true;
       }
       return changed ? next : prev;
     });
