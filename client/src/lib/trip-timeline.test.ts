@@ -89,3 +89,17 @@ test('trip days get calendar dates from a single start date', () => {
   assert.equal(tripDayDate('2026-12-31', 3), 'Sat, Jan 2');
   assert.equal(tripDayDate('bad', 1), null);
 });
+
+test('a layover lines up by where the next day leaves from', () => {
+  // Land at SFO, hotel in SJC, next day from SJC; one layover is missing
+  // from the report so they can't be paired by count.
+  const days = groupTripDays([
+    flight('A', 'JFK', 'SFO'),
+    flight('B', 'SJC', 'SLC'),
+    flight('C', 'SLC', 'JFK'),
+  ]);
+  const sjc = { city: 'SJC', duration: '16.07' };
+  const { after, unplaced } = placeLayovers(days, [sjc]);
+  assert.deepEqual(after, [sjc, null, null]);
+  assert.deepEqual(unplaced, []);
+});

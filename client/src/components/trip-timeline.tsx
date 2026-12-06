@@ -171,7 +171,13 @@ export function TripTimeline({ segments, layovers, startDate }: Props) {
       </ol>
       {unplaced.length > 0 && (
         <section aria-label="Other layovers" className="space-y-2">
-          <h4 className="text-sm font-semibold">Other layovers listed</h4>
+          <h4 className="text-sm font-semibold">
+            Layovers not matched to a day
+          </h4>
+          <p className="text-xs text-muted-foreground">
+            The report lists these, but the flights above don&apos;t show where
+            they fit. Check the original report below.
+          </p>
           {unplaced.map((layover, index) => (
             <LayoverCard key={index} layover={layover} />
           ))}

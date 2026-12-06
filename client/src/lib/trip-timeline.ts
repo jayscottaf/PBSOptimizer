@@ -48,8 +48,10 @@ const layoverCity = (layover: TimelineLayover) =>
  * Put each layover in the gap between the flying days it separates, so the
  * itinerary reads in order. Layovers are listed in trip order: with one per
  * gap they map one-to-one; otherwise each gap takes the next layover in the
- * city its last flight lands in. `after[i]` is the layover following day i;
- * anything that can't be placed comes back in `unplaced` so it's still shown.
+ * city its last flight lands in or the next day leaves from (the hotel can
+ * be across town: land at SFO, sleep in SJC). `after[i]` is the layover
+ * following day i; anything that can't be placed comes back in `unplaced`
+ * so it's still shown.
  */
 export function placeLayovers<L extends TimelineLayover>(
   days: TripDay[],
@@ -66,13 +68,16 @@ export function placeLayovers<L extends TimelineLayover>(
   let next = 0;
   for (let index = 0; index < gaps && next < layovers.length; index++) {
     const flights = days[index].flights;
-    const landsAt = String(flights[flights.length - 1]?.arrival ?? '');
-    const match = layovers.findIndex(
-      (layover, i) =>
-        i >= next &&
-        (!layoverCity(layover) ||
-          layoverCity(layover) === landsAt.toUpperCase())
-    );
+    const landsAt = String(
+      flights[flights.length - 1]?.arrival ?? ''
+    ).toUpperCase();
+    const leavesFrom = String(
+      days[index + 1]?.flights[0]?.departure ?? ''
+    ).toUpperCase();
+    const match = layovers.findIndex((layover, i) => {
+      const city = layoverCity(layover);
+      return i >= next && (!city || city === landsAt || city === leavesFrom);
+    });
     if (match === -1) continue;
     unplaced.push(...layovers.slice(next, match));
     after[index] = layovers[match];
