@@ -2,7 +2,11 @@ import { analysisCategory } from '@shared/category-key';
 import { CategoryComparisonPanel } from '@/components/category-comparison';
 import type { CategorySeniority } from '@shared/category-seniority';
 import { pairingsCsv, downloadText } from '@/lib/pairing-export';
-import { printedDurationMinutes } from '@shared/durations';
+import {
+  decimalHoursToMinutes,
+  formatDuration,
+  printedDurationMinutes,
+} from '@shared/durations';
 import { filterPairings } from '@/lib/filter-pairings';
 import React, {
   useState,
@@ -1263,6 +1267,12 @@ export default function Dashboard() {
             break;
           case 'efficiency':
             label = `Efficiency: ≥${value}`;
+            break;
+          case 'averageDailyCreditMin':
+            label = `Credit/day: ≥${formatDuration(decimalHoursToMinutes(Number(value)), ':')}`;
+            break;
+          case 'averageDailyCreditMax':
+            label = `Credit/day: ≤${formatDuration(decimalHoursToMinutes(Number(value)), ':')}`;
             break;
           case 'layoverLocations':
             label = `Layovers In: ${Array.isArray(value) ? value.join(', ') : value}`;

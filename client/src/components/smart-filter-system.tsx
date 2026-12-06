@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -26,6 +26,8 @@ import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible';
 import { cn } from '@/lib/utils';
 import { format } from 'date-fns';
 import { PBS_FILTER_FIELDS } from '@shared/pbsFilterLabels';
+import { highCreditPerDayCutoff } from '@/lib/credit-per-day';
+import { decimalHoursToMinutes, formatDuration } from '@shared/durations';
 interface FilterOption {
   key: string;
   label: string;
@@ -426,9 +428,27 @@ export function SmartFilterSystem({
     | 'highCredit'
     | 'multiDay'
     | 'excellentRatio';
-  const allQuickFilters: Array<{ key: QuickFilterKey; label: string }> = [
+  // "High credit" means credit per day, not total credit (which just picks
+  // the longest trips). The bar is the package's best quarter of trips.
+  const creditPerDayCutoff = useMemo(
+    () => highCreditPerDayCutoff(pairings),
+    [pairings]
+  );
+  const allQuickFilters: Array<{
+    key: QuickFilterKey;
+    label: string;
+    title?: string;
+  }> = [
     { key: 'goodHold', label: 'Good Hold' },
-    { key: 'highCredit', label: 'High Credit' },
+    {
+      key: 'highCredit',
+      label:
+        creditPerDayCutoff === null
+          ? 'High Credit/Day'
+          : `High Credit/Day (≥${formatDuration(decimalHoursToMinutes(creditPerDayCutoff), ':')})`,
+      title:
+        'Trips paying the most credit for each day away: about the top quarter of this bid package',
+    },
     { key: 'multiDay', label: 'Multi-Day' },
     { key: 'excellentRatio', label: 'Excellent C/B (≥1.30)' },
   ];
@@ -582,7 +602,9 @@ export function SmartFilterSystem({
     }
     if (key === 'highCredit') {
       return activeFilters.some(
-        f => f.key === 'creditMin' && Number(f.value) === 15
+        f =>
+          f.key === 'averageDailyCreditMin' &&
+          Number(f.value) === creditPerDayCutoff
       );
     }
     if (key === 'multiDay') {
@@ -601,8 +623,11 @@ export function SmartFilterSystem({
     if (key === 'goodHold') {
       newFilters.holdProbabilityMin = active ? undefined : 70;
     } else if (key === 'highCredit') {
-      newFilters.creditMin = active ? undefined : 15.0;
-      newFilters.creditMax = undefined;
+      if (creditPerDayCutoff === null) return;
+      newFilters.averageDailyCreditMin = active
+        ? undefined
+        : creditPerDayCutoff;
+      newFilters.averageDailyCreditMax = undefined;
     } else if (key === 'multiDay') {
       newFilters.pairingDays = undefined;
       newFilters.pairingDaysMin = active ? undefined : 2;
@@ -646,6 +671,7 @@ export function SmartFilterSystem({
             <button
               key={key}
               type="button"
+              title={meta.title}
               aria-pressed={pressed}
               onClick={() => applyQuickFilter(key)}
               className={cn(
