@@ -102,6 +102,7 @@ npm run format:check     # Check formatting without changes
 ```
 
 ### Build Process
+0. **Tests**: on Vercel, `npm run vercel-build` runs `npm test` first, so a failing test fails the deploy and the previous version stays live
 1. **Frontend**: Vite bundles React app → `dist/public/`
 2. **Backend**: esbuild bundles server → `dist/index.js`
 3. **Production**: Express serves static frontend from `dist/public/` and API routes
