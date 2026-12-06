@@ -1986,6 +1986,7 @@ export default function Dashboard() {
                     <CalendarView
                       userId={currentUser.id}
                       bidPackageId={bidPackageId}
+                      creditBlockBands={ratioBands}
                     />
                   </Suspense>
                 ) : (

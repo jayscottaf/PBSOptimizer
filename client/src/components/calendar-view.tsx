@@ -32,6 +32,8 @@ import { api } from '@/lib/api';
 import { CALENDAR_KIND_LABELS } from '@/lib/line-calendar';
 import { CALENDAR_KIND_STYLES } from '@/lib/calendar-kinds';
 import type { CalendarEntryKind } from '@shared/schema';
+import { bandOf, type Band, type PackageBands } from '@shared/package-bands';
+import { BAND_LABEL, BAND_PILL } from '@/lib/band-style';
 
 type CalendarEvent = {
   id: number;
@@ -79,12 +81,29 @@ const entryDays = (event: CalendarEvent) =>
     startOfDay(new Date(event.startDate))
   ) + 1;
 
+const RATIO_BAND_LABEL: Record<Band, string> = {
+  high: 'Best quarter',
+  mid: 'Middle',
+  low: 'Bottom quarter',
+};
+const RATIO_BAND_DOT: Record<Band, string> = {
+  high: 'bg-green-500',
+  mid: 'bg-muted-foreground',
+  low: 'bg-red-500',
+};
+
 type CalendarViewProps = {
   userId: number;
   bidPackageId?: number;
+  /** Package-wide best/bottom quarter by C/B, as coloured in the trip table. */
+  creditBlockBands?: PackageBands | null;
 };
 
-export function CalendarView({ userId, bidPackageId }: CalendarViewProps) {
+export function CalendarView({
+  userId,
+  bidPackageId,
+  creditBlockBands,
+}: CalendarViewProps) {
   // Get user profile from localStorage for ALV matching
   const [userProfile, setUserProfile] = useState<{
     base?: string;
@@ -523,46 +542,14 @@ export function CalendarView({ userId, bidPackageId }: CalendarViewProps) {
     ? bidPackageStats.creditBlockRatios.average
     : undefined;
 
-  // Calculate percentile-based rating using actual bid package range
-  let ratioLabel = 'Average';
-  let ratioDotColor = 'bg-orange-500';
-
-  if (hasStats && minRatio !== undefined && maxRatio !== undefined && maxRatio > minRatio) {
-    const range = maxRatio - minRatio;
-    const percentile = (ratio - minRatio) / range;
-
-    if (percentile >= 0.80) {
-      ratioLabel = 'Excellent';
-      ratioDotColor = 'bg-green-500';
-    } else if (percentile >= 0.60) {
-      ratioLabel = 'Good';
-      ratioDotColor = 'bg-blue-500';
-    } else if (percentile >= 0.40) {
-      ratioLabel = 'Average';
-      ratioDotColor = 'bg-orange-500';
-    } else if (percentile >= 0.20) {
-      ratioLabel = 'Below Average';
-      ratioDotColor = 'bg-yellow-500';
-    } else {
-      ratioLabel = 'Poor';
-      ratioDotColor = 'bg-red-500';
-    }
-  } else {
-    // Fallback to fixed thresholds if no stats available
-    if (ratio >= 1.3) {
-      ratioLabel = 'Excellent';
-      ratioDotColor = 'bg-green-500';
-    } else if (ratio >= 1.2) {
-      ratioLabel = 'Good';
-      ratioDotColor = 'bg-blue-500';
-    } else if (ratio >= 1.1) {
-      ratioLabel = 'Average';
-      ratioDotColor = 'bg-orange-500';
-    } else {
-      ratioLabel = 'Poor';
-      ratioDotColor = 'bg-red-500';
-    }
-  }
+  // Rate the line's C/B the same way the trip table colours trips: the
+  // package's best quarter, bottom quarter or middle (not fixed cutoffs,
+  // which don't fit every base, fleet and month).
+  const ratioBand = ratio > 0 ? bandOf(ratio, creditBlockBands) : null;
+  const ratioLabel = ratioBand ? RATIO_BAND_LABEL[ratioBand] : 'Not rated';
+  const ratioDotColor = ratioBand
+    ? RATIO_BAND_DOT[ratioBand]
+    : 'bg-muted-foreground';
 
   // Calculate weeks for the calendar
   const weeks = [];
@@ -1069,14 +1056,11 @@ export function CalendarView({ userId, bidPackageId }: CalendarViewProps) {
                       </div>
                       <div
                         className={`text-xs px-2 py-1 rounded-full ${
-                          ratio >= 1.3
-                            ? 'text-green-600 bg-green-100'
-                            : ratio >= 1.2
-                              ? 'text-blue-600 bg-blue-100'
-                              : ratio >= 1.1
-                                ? 'text-orange-600 bg-orange-100'
-                                : 'text-red-600 bg-red-100'
+                          ratioBand
+                            ? BAND_PILL[ratioBand]
+                            : 'text-muted-foreground bg-muted'
                         }`}
+                        title={ratioBand ? BAND_LABEL[ratioBand] : undefined}
                       >
                         {ratioLabel}
                       </div>
