@@ -110,6 +110,7 @@ import {
   creditPerDayBands,
   highCreditPerDayCutoff,
 } from '@/lib/credit-per-day';
+import { creditBlockBands } from '@shared/credit-block';
 import { detectConflicts, type ConflictInfo } from '@/lib/conflictDetection';
 import {
   Dialog,
@@ -790,6 +791,10 @@ export default function Dashboard() {
   // filters change.
   const perDayBands = React.useMemo(
     () => creditPerDayBands(fullLocal),
+    [fullLocal]
+  );
+  const ratioBands = React.useMemo(
+    () => creditBlockBands(fullLocal),
     [fullLocal]
   );
 
@@ -1805,6 +1810,7 @@ export default function Dashboard() {
                           <PairingTable
                             pairings={pagedDisplayPairings || EMPTY_ARRAY}
                             creditPerDayBands={perDayBands}
+                            creditBlockBands={ratioBands}
                             bidPackageYear={latestBidPackage?.year}
                             bidPackageMonth={latestBidPackage?.month}
                             onSort={handleSort}
@@ -1925,6 +1931,7 @@ export default function Dashboard() {
                         <PairingTable
                           pairings={sortedFavorites}
                           creditPerDayBands={perDayBands}
+                          creditBlockBands={ratioBands}
                           onSort={handleSort}
                           sortColumn={sortColumn || ''}
                           sortDirection={sortDirection}

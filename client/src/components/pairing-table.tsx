@@ -43,6 +43,7 @@ import {
 } from '@/lib/pairingDates';
 import { maxLayoverMinutes, formatLayoverMinutes } from '@/lib/layover';
 import { creditPerDay } from '@/lib/credit-per-day';
+import { creditBlockRatio } from '@shared/credit-block';
 import { bandOf, type Band, type PackageBands } from '@shared/package-bands';
 import { BAND_LABEL, BAND_PILL, BAND_TEXT } from '@/lib/band-style';
 import {
@@ -88,6 +89,8 @@ interface PairingTableProps {
   commuteFits?: Map<number, CommuteFitResult>;
   /** Package-wide best/bottom quarter by credit per day, for colouring. */
   creditPerDayBands?: PackageBands | null;
+  /** Package-wide best/bottom quarter by credit ÷ block, for colouring. */
+  creditBlockBands?: PackageBands | null;
 }
 
 // Pure per-pairing formatters, hoisted to module scope so the component
@@ -373,6 +376,7 @@ function PairingTableImpl({
   onToggleCompare,
   commuteFits,
   creditPerDayBands,
+  creditBlockBands,
 }: PairingTableProps) {
   const [selectedPairing, setSelectedPairing] = useState<Pairing | null>(null);
   const queryClient = useQueryClient();
@@ -652,7 +656,8 @@ function PairingTableImpl({
           <div className="flex gap-2">
             <dt className="w-20 shrink-0 font-medium">C/B</dt>
             <dd className="text-muted-foreground">
-              Credit ÷ block — higher means more pay per hour flown
+              Credit ÷ block — higher means more pay per hour flown. Coloured
+              the same way: best and bottom quarter of this month
             </dd>
           </div>
           <div className="flex gap-2">
@@ -1383,33 +1388,20 @@ function PairingTableImpl({
                     </td>
                     <td className="px-2 sm:px-4 py-2 sm:py-4 whitespace-nowrap">
                       {(() => {
-                        const ratio =
-                          parseFloat(pairing.creditHours.toString()) /
-                          parseFloat(pairing.blockHours.toString());
-                        let colorClass = '';
-                        let bgClass = '';
-
-                        // Band on the ratio itself (matches the fixed cutoffs used
-                        // for the "Credit/Block Ratio Quality" stats elsewhere).
-                        if (ratio >= 1.3) {
-                          colorClass = 'text-green-700 dark:text-green-400';
-                          bgClass = 'bg-green-100 dark:bg-green-950';
-                        } else if (ratio >= 1.2) {
-                          colorClass = 'text-yellow-700 dark:text-yellow-400';
-                          bgClass = 'bg-yellow-100 dark:bg-yellow-950';
-                        } else if (ratio >= 1.1) {
-                          colorClass = 'text-orange-700 dark:text-orange-400';
-                          bgClass = 'bg-orange-100 dark:bg-orange-950';
-                        } else {
-                          colorClass = 'text-red-700 dark:text-red-400';
-                          bgClass = 'bg-red-100 dark:bg-red-950';
-                        }
-
+                        const ratio = creditBlockRatio(pairing);
+                        const band = bandOf(ratio, creditBlockBands);
                         return (
                           <span
-                            className={`font-mono text-xs sm:text-sm font-medium px-2 py-1 rounded ${colorClass} ${bgClass}`}
+                            className={`font-mono text-xs sm:text-sm font-medium px-2 py-1 rounded ${band ? BAND_PILL[band] : 'text-foreground'}`}
+                            title={band ? BAND_LABEL[band] : undefined}
                           >
                             {ratio.toFixed(2)}
+                            {band && band !== 'mid' && (
+                              <span className="sr-only">
+                                {' '}
+                                ({BAND_LABEL[band]})
+                              </span>
+                            )}
                           </span>
                         );
                       })()}
