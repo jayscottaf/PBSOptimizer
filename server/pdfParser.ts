@@ -776,36 +776,41 @@ export class PDFParser {
 
       // Additional flight parsing patterns for missed segments
       // Pattern 1: Standalone flight numbers that were missed: "1482    ATL 1246  IAD 1431* 1.45" or "2608    SLC 2130  IDA 2227   .57"
+      // Also deadheads with no day letter, e.g. "DH   5819    LGA 1600  BOS 1724"
+      // after a leg printed without a flight number ("MCI 1100  LGA 1447"),
+      // which ends the day-letter look-ahead above before it reaches them.
       const standaloneFlight = line.match(
-        /^\s*(\d{3,4})\s+([A-Z]{3})\s+(\d{4})\s+([A-Z]{3})\s+(\d{4})(?:\*)?\s+(\d{0,2}\.?\d{1,2})/
+        /^\s*(?:(DH)\s+)?(\d{3,4})\s+\*?([A-Z]{3})\s+(\d{4})\s+\*?([A-Z]{3})\s+(\d{4})(?:\*)?\s+(\d{0,2}\.?\d{1,2})/
       );
       if (standaloneFlight && currentDay) {
         // Handle block time format (add leading zero if starts with decimal)
-        let blockTime = standaloneFlight[6];
+        let blockTime = standaloneFlight[7];
         if (blockTime.startsWith('.')) {
           blockTime = '0' + blockTime;
         }
         // Check for duplicates before adding
         const isDuplicate = flightSegments.some(
           seg =>
-            seg.flightNumber === standaloneFlight[1] &&
-            seg.departure === standaloneFlight[2] &&
-            seg.departureTime === standaloneFlight[3] &&
+            seg.flightNumber === standaloneFlight[2] &&
+            seg.departure === standaloneFlight[3] &&
+            seg.departureTime === standaloneFlight[4] &&
             seg.date === currentDay
         );
 
         if (!isDuplicate) {
+          const isDeadhead = standaloneFlight[1] === 'DH';
           const segment: FlightSegment = {
             date: currentDay,
-            flightNumber: standaloneFlight[1],
-            departure: standaloneFlight[2],
-            departureTime: standaloneFlight[3],
-            arrival: standaloneFlight[4],
-            arrivalTime: standaloneFlight[5],
+            flightNumber: standaloneFlight[2],
+            departure: standaloneFlight[3],
+            departureTime: standaloneFlight[4],
+            arrival: standaloneFlight[5],
+            arrivalTime: standaloneFlight[6],
             blockTime: blockTime,
-            isDeadhead: false,
+            isDeadhead,
           };
 
+          if (isDeadhead) deadheads++;
           flightSegments.push(segment);
         }
       }
@@ -1011,19 +1016,11 @@ export class PDFParser {
       }
     }
 
-    // Deduplicate layovers - keep only first occurrence of each city
-    // NOTE: We no longer filter by route cities because crews may be transported
-    // to nearby hotel cities (e.g., fly into BUR, layover at SNA via ground transport)
-    const uniqueLayovers: Layover[] = [];
-    const seenCities = new Set<string>();
-    for (const layover of layovers) {
-      const cityUpper = layover.city.toUpperCase();
-      // Only add if not seen before (remove route validation - hotels may be in nearby cities)
-      if (!seenCities.has(cityUpper)) {
-        uniqueLayovers.push(layover);
-        seenCities.add(cityUpper);
-      }
-    }
+    // Keep every night, in order: a trip can lay over in the same city twice
+    // (e.g. AUS, TPA turn, AUS again). The old one-per-city dedupe dropped
+    // those second nights from about a quarter of trips. Hotels may be in a
+    // nearby city (fly into SFO, sleep in SJC), so no route check either.
+    const uniqueLayovers: Layover[] = layovers;
 
     // Additional validation: max layovers should be pairingDays - 1
     // (you can only have one layover per night, and nights = days - 1)
@@ -1293,7 +1290,10 @@ export class PDFParser {
         if (pairing) {
           parsedPairings.push(pairing);
           for (const message of pairing.parseWarnings ?? []) {
-            parseWarnings.push({ pairingNumber: pairing.pairingNumber, message });
+            parseWarnings.push({
+              pairingNumber: pairing.pairingNumber,
+              message,
+            });
           }
         } else if (
           /^[A-N]\s+(?:DH\s+)?\*?\d{3,4}\s/m.test(block) &&
