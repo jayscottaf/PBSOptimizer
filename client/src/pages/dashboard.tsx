@@ -105,7 +105,11 @@ import { purgeUserCache, getCacheInfo } from '@/lib/offlineCache';
 import { api } from '@/lib/api';
 import { filterFieldMeta } from '@shared/pbsFilterLabels';
 import { maxLayoverMinutes } from '@/lib/layover';
-import { creditPerDay, highCreditPerDayCutoff } from '@/lib/credit-per-day';
+import {
+  creditPerDay,
+  creditPerDayBands,
+  highCreditPerDayCutoff,
+} from '@/lib/credit-per-day';
 import { detectConflicts, type ConflictInfo } from '@/lib/conflictDetection';
 import {
   Dialog,
@@ -780,6 +784,12 @@ export default function Dashboard() {
   // chip, the Home tile and the stats panel so their counts agree.
   const creditPerDayCutoff = React.useMemo(
     () => highCreditPerDayCutoff(fullLocal),
+    [fullLocal]
+  );
+  // Best/bottom quarter of the package, so table colours don't shift as
+  // filters change.
+  const perDayBands = React.useMemo(
+    () => creditPerDayBands(fullLocal),
     [fullLocal]
   );
 
@@ -1794,6 +1804,7 @@ export default function Dashboard() {
                           )}
                           <PairingTable
                             pairings={pagedDisplayPairings || EMPTY_ARRAY}
+                            creditPerDayBands={perDayBands}
                             bidPackageYear={latestBidPackage?.year}
                             bidPackageMonth={latestBidPackage?.month}
                             onSort={handleSort}
@@ -1913,6 +1924,7 @@ export default function Dashboard() {
                       {favorites.length > 0 ? (
                         <PairingTable
                           pairings={sortedFavorites}
+                          creditPerDayBands={perDayBands}
                           onSort={handleSort}
                           sortColumn={sortColumn || ''}
                           sortDirection={sortDirection}

@@ -43,6 +43,8 @@ import {
 } from '@/lib/pairingDates';
 import { maxLayoverMinutes, formatLayoverMinutes } from '@/lib/layover';
 import { creditPerDay } from '@/lib/credit-per-day';
+import { bandOf, type Band, type PackageBands } from '@shared/package-bands';
+import { BAND_LABEL, BAND_PILL, BAND_TEXT } from '@/lib/band-style';
 import {
   calculateDutyStartTime,
   calculateDutyEndTime,
@@ -84,6 +86,8 @@ interface PairingTableProps {
   onToggleCompare?: (pairing: Pairing) => void;
   /** Optional schedule-only commute assessment for each pairing. */
   commuteFits?: Map<number, CommuteFitResult>;
+  /** Package-wide best/bottom quarter by credit per day, for colouring. */
+  creditPerDayBands?: PackageBands | null;
 }
 
 // Pure per-pairing formatters, hoisted to module scope so the component
@@ -368,6 +372,7 @@ function PairingTableImpl({
   comparePairingIds,
   onToggleCompare,
   commuteFits,
+  creditPerDayBands,
 }: PairingTableProps) {
   const [selectedPairing, setSelectedPairing] = useState<Pairing | null>(null);
   const queryClient = useQueryClient();
@@ -637,7 +642,11 @@ function PairingTableImpl({
             <dt className="w-20 shrink-0 font-medium">Credit/Day</dt>
             <dd className="text-muted-foreground">
               Credit ÷ trip days — compares short and long trips by pay for the
-              days you give up
+              days you give up.{' '}
+              <span className="text-green-700 dark:text-green-400">Green</span>{' '}
+              is the best quarter of this month&apos;s trips,{' '}
+              <span className="text-red-700 dark:text-red-400">red</span> the
+              bottom quarter
             </dd>
           </div>
           <div className="flex gap-2">
@@ -834,6 +843,7 @@ function PairingTableImpl({
                         ':'
                       ),
                       `${formatDuration(decimalHoursToMinutes(creditPerDay(pairing)), ':')} a day`,
+                      bandOf(creditPerDay(pairing), creditPerDayBands),
                     ],
                     ['Days', String(pairing.pairingDays)],
                     [
@@ -855,13 +865,22 @@ function PairingTableImpl({
                       formatDuration(printedDurationMinutes(pairing.tafb), ':'),
                     ],
                     ['Layover', rowDisplay[index]?.layover],
-                  ].map(([label, value, detail]) => (
+                  ].map(([label, value, detail, band]) => (
                     <div key={label as string}>
                       <dt className="text-xs text-muted-foreground">{label}</dt>
                       <dd className="mt-1 font-medium tabular-nums">{value}</dd>
                       {detail && (
-                        <dd className="text-xs tabular-nums text-muted-foreground">
+                        <dd
+                          className={`text-xs tabular-nums ${band ? BAND_TEXT[band as Band] : 'text-muted-foreground'}`}
+                          title={band ? BAND_LABEL[band as Band] : undefined}
+                        >
                           {detail}
+                          {band && band !== 'mid' && (
+                            <span className="sr-only">
+                              {' '}
+                              ({BAND_LABEL[band as Band]})
+                            </span>
+                          )}
                         </dd>
                       )}
                     </div>
@@ -1317,12 +1336,24 @@ function PairingTableImpl({
                       </span>
                     </td>
                     <td className="px-2 sm:px-4 py-2 sm:py-4 whitespace-nowrap">
-                      <span className="font-mono text-xs sm:text-sm font-medium text-foreground">
-                        {formatDuration(
-                          decimalHoursToMinutes(creditPerDay(pairing)),
-                          ':'
-                        )}
-                      </span>
+                      {(() => {
+                        const perDay = creditPerDay(pairing);
+                        const band = bandOf(perDay, creditPerDayBands);
+                        return (
+                          <span
+                            className={`font-mono text-xs sm:text-sm font-medium px-2 py-1 rounded ${band ? BAND_PILL[band] : 'text-foreground'}`}
+                            title={band ? BAND_LABEL[band] : undefined}
+                          >
+                            {formatDuration(decimalHoursToMinutes(perDay), ':')}
+                            {band && band !== 'mid' && (
+                              <span className="sr-only">
+                                {' '}
+                                ({BAND_LABEL[band]})
+                              </span>
+                            )}
+                          </span>
+                        );
+                      })()}
                     </td>
                     <td className="px-2 sm:px-4 py-2 sm:py-4 whitespace-nowrap">
                       <span className="font-mono text-xs sm:text-sm text-muted-foreground">

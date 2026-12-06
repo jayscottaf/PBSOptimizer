@@ -1,3 +1,5 @@
+import { packageBands, type PackageBands } from './package-bands';
+
 /**
  * Credit per day: total pay credit divided by the days the trip spans.
  * Total credit favours long trips (a 5-day nearly always out-credits a turn);
@@ -32,4 +34,11 @@ export function highCreditPerDayCutoff(
   if (!values.length) return null;
   const index = Math.max(0, Math.ceil(values.length * share) - 1);
   return Math.floor(values[index] * 4) / 4;
+}
+
+/** Best/bottom quarter of a package by credit per day (see package-bands). */
+export function creditPerDayBands(
+  pairings: Array<{ creditHours?: unknown; pairingDays?: unknown }>
+): PackageBands | null {
+  return packageBands(pairings.map(creditPerDay), 4);
 }
