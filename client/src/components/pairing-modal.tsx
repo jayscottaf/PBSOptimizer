@@ -1,6 +1,5 @@
 import { pairingText, downloadText } from '@/lib/pairing-export';
 import { TripTimeline } from '@/components/trip-timeline';
-import { formatLayoverMinutes, layoverDurationToMinutes } from '@/lib/layover';
 import {
   decimalHoursToMinutes,
   formatDuration,
@@ -232,6 +231,15 @@ export function PairingModal({
   }
 
   const flightSegments = pairing.flightSegments || [];
+  const departures = departureDates(
+    pairing.effectiveDates || '',
+    bidPackageYear,
+    {
+      operatingDows: (pairing as any).operatingDows,
+      exceptDates: (pairing as any).exceptDates,
+    },
+    bidPackageMonth
+  );
 
   return (
     <Dialog open={true} onOpenChange={onClose}>
@@ -279,15 +287,6 @@ export function PairingModal({
             ))}
           </dl>
           {(() => {
-            const departures = departureDates(
-              pairing.effectiveDates || '',
-              bidPackageYear,
-              {
-                operatingDows: (pairing as any).operatingDows,
-                exceptDates: (pairing as any).exceptDates,
-              },
-              bidPackageMonth
-            );
             const dows = (pairing as any).operatingDows as
               | number[]
               | null
@@ -341,36 +340,14 @@ export function PairingModal({
           <div className="grid gap-6 md:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
             <section aria-label="Flight itinerary">
               <h3 className="mb-4 text-base font-semibold">Your trip</h3>
-              <TripTimeline segments={flightSegments} />
+              <TripTimeline
+                segments={flightSegments}
+                layovers={pairing.layovers as any}
+                startDate={departures.length === 1 ? departures[0] : undefined}
+              />
             </section>
-            <section aria-label="Layovers" className="space-y-3">
-              <h3 className="text-base font-semibold">Layovers & trip notes</h3>
-              {Array.isArray(pairing.layovers) && pairing.layovers.length ? (
-                pairing.layovers.map((layover: any, index: number) => (
-                  <div
-                    key={index}
-                    className="rounded-lg border bg-accent/30 p-3"
-                  >
-                    <p className="font-semibold">
-                      {layover.city || layover.airport || 'Layover'}
-                    </p>
-                    <p className="mt-1 text-sm">
-                      {formatLayoverMinutes(
-                        layoverDurationToMinutes(layover.duration)
-                      )}
-                    </p>
-                    {layover.hotel && (
-                      <p className="mt-1 text-sm text-muted-foreground">
-                        {layover.hotel}
-                      </p>
-                    )}
-                  </div>
-                ))
-              ) : (
-                <p className="text-sm text-muted-foreground">
-                  No layover details listed.
-                </p>
-              )}
+            <section aria-label="Trip notes" className="space-y-3">
+              <h3 className="text-base font-semibold">Trip notes</h3>
               <dl className="space-y-2 text-sm">
                 {pairing.payHours && (
                   <div>
