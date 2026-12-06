@@ -48,6 +48,10 @@ interface BidPackageInfo {
   linkedRecords: number;
   pairingCount: number;
   positions: PositionInfo[];
+  /** A newer upload of the same bid month that replaces this copy. */
+  replacedBy?: number | null;
+  /** Saved trips and calendar entries still on this copy's trips. */
+  savedCount?: number;
 }
 
 interface UnlinkedMonth {
@@ -167,6 +171,57 @@ export function DataManagementPanel({
       });
     },
   });
+
+  // Delete every copy a newer upload of the same month replaces.
+  const deleteOldCopiesMutation = useMutation({
+    mutationFn: async (ids: number[]) => {
+      let deleted = 0;
+      for (const id of ids) {
+        const response = await fetch(`/api/bid-packages/${id}`, {
+          method: 'DELETE',
+        });
+        if (!response.ok) {
+          const body = await response.json().catch(() => ({}));
+          throw new Error(
+            `${body.error || 'Could not delete an old copy'} (${deleted} of ${ids.length} deleted)`
+          );
+        }
+        deleted++;
+      }
+      return deleted;
+    },
+    onSuccess: deleted => {
+      toast({
+        title: `Deleted ${deleted} old cop${deleted === 1 ? 'y' : 'ies'}`,
+        description: 'The newest upload of each month is kept.',
+      });
+      queryClient.invalidateQueries({ queryKey: ['data-health'] });
+      queryClient.invalidateQueries({ queryKey: ['bidPackages'] });
+    },
+    onError: (error: Error) => {
+      toast({
+        title: 'Delete stopped',
+        description: error.message,
+        variant: 'destructive',
+      });
+      queryClient.invalidateQueries({ queryKey: ['data-health'] });
+      queryClient.invalidateQueries({ queryKey: ['bidPackages'] });
+    },
+  });
+
+  const confirmDeleteOldCopies = (copies: BidPackageInfo[]) => {
+    const saved = copies.reduce((sum, pkg) => sum + (pkg.savedCount ?? 0), 0);
+    const ok = window.confirm(
+      `Delete ${copies.length} older cop${copies.length === 1 ? 'y' : 'ies'} of months you uploaded again?\n\n${copies
+        .map(pkg => `• ${pkg.month} ${pkg.year} · ${pkg.base} ${pkg.aircraft}`)
+        .join('\n')}\n\n${
+        saved > 0
+          ? `${saved} saved trip${saved === 1 ? '' : 's'} or calendar entr${saved === 1 ? 'y is' : 'ies are'} still on ${copies.length === 1 ? 'it' : 'them'} (no matching trip in the newer copy) and will be removed too.`
+          : 'Nothing you saved is on them.'
+      } This cannot be undone.`
+    );
+    if (ok) deleteOldCopiesMutation.mutate(copies.map(pkg => pkg.id));
+  };
 
   const confirmDelete = (pkg: BidPackageInfo) => {
     const ok = window.confirm(
@@ -527,16 +582,26 @@ export function DataManagementPanel({
                                 ) : (
                                   <AlertCircle className="h-4 w-4 text-amber-600 dark:text-amber-400" />
                                 )}
-                                <Badge
-                                  variant={
-                                    pkg.status === 'completed'
-                                      ? 'outline'
-                                      : 'secondary'
-                                  }
-                                  className={`text-xs ${pkg.status === 'failed' ? 'border-red-300 text-red-700 dark:text-red-300' : ''}`}
-                                >
-                                  {pkg.status}
-                                </Badge>
+                                {pkg.replacedBy ? (
+                                  <Badge
+                                    variant="secondary"
+                                    className="text-xs"
+                                    title="You uploaded this month again; the newer copy is used"
+                                  >
+                                    Replaced
+                                  </Badge>
+                                ) : (
+                                  <Badge
+                                    variant={
+                                      pkg.status === 'completed'
+                                        ? 'outline'
+                                        : 'secondary'
+                                    }
+                                    className={`text-xs ${pkg.status === 'failed' ? 'border-red-300 text-red-700 dark:text-red-300' : ''}`}
+                                  >
+                                    {pkg.status}
+                                  </Badge>
+                                )}
                                 <ChevronDown
                                   className={`h-4 w-4 transition-transform ${expandedPackages.has(pkg.id) ? 'rotate-180' : ''}`}
                                 />
@@ -547,7 +612,13 @@ export function DataManagementPanel({
                               size="sm"
                               disabled={
                                 pkg.status !== 'completed' ||
-                                pkg.pairingCount === 0
+                                pkg.pairingCount === 0 ||
+                                !!pkg.replacedBy
+                              }
+                              title={
+                                pkg.replacedBy
+                                  ? 'A newer upload of this month replaces this copy'
+                                  : undefined
                               }
                               aria-label={`Make ${pkg.month} ${pkg.year} · ${pkg.base} ${pkg.aircraft} current`}
                               data-testid={`select-package-${pkg.id}`}
@@ -602,6 +673,32 @@ export function DataManagementPanel({
               )}
             </div>
           )}
+          {(() => {
+            const oldCopies = bidPackages.list.filter(pkg => pkg.replacedBy);
+            if (oldCopies.length === 0) return null;
+            return (
+              <div className="mt-4 flex flex-col gap-2 border-t pt-3 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-xs text-muted-foreground">
+                  {oldCopies.length} older cop
+                  {oldCopies.length === 1 ? 'y' : 'ies'} of months you uploaded
+                  again. The newest upload is used; saved trips move to it when
+                  they match.
+                </p>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="min-h-11 shrink-0 gap-1.5 sm:min-h-9"
+                  onClick={() => confirmDeleteOldCopies(oldCopies)}
+                  disabled={deleteOldCopiesMutation.isPending}
+                >
+                  <Trash2 className="h-4 w-4" />
+                  {deleteOldCopiesMutation.isPending
+                    ? 'Deleting…'
+                    : `Delete old copies (${oldCopies.length})`}
+                </Button>
+              </div>
+            );
+          })()}
           {bidPackages.list.length > 0 && (
             <div className="mt-4 flex flex-col gap-2 border-t pt-3 sm:flex-row sm:items-center sm:justify-between">
               <p className="text-xs text-muted-foreground">

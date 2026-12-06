@@ -111,6 +111,7 @@ import {
   highCreditPerDayCutoff,
 } from '@/lib/credit-per-day';
 import { creditBlockBands } from '@shared/credit-block';
+import { replacedPackages } from '@shared/package-versions';
 import {
   filtersForNewPackage,
   readSavedView,
@@ -556,7 +557,16 @@ export default function Dashboard() {
         pkg => pkg.id === selectedBidPackageId
       );
       if (selected) {
-        return selected;
+        // A copy replaced by a newer upload of the same month follows to
+        // that newer copy, so re-uploading switches over by itself.
+        const newerId = replacedPackages(bidPackages as any[]).get(
+          selected.id
+        );
+        const newer =
+          newerId !== undefined
+            ? (bidPackages as any[]).find(pkg => pkg.id === newerId)
+            : undefined;
+        return newer ?? selected;
       }
     }
 

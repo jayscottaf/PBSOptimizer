@@ -1,36 +1,4 @@
-import { parseAircraftCode } from '../../shared/aircraft';
-import { monthIndex } from '../../shared/months';
-
-interface PackageLike {
-  id: number;
-  month: string;
-  year: number;
-  base: string;
-  aircraft: string;
-  status?: string | null;
-}
-
-/**
- * Earlier uploads of the same bid package: same month, year, base and fleet
- * (seat suffixes like "220-B" ignored). Only completed ones carry trips.
- */
-export function earlierVersionsOf<P extends PackageLike>(
-  current: PackageLike,
-  packages: P[]
-): P[] {
-  const month = monthIndex(current.month);
-  const fleet = parseAircraftCode(current.aircraft).baseType;
-  if (!month) return [];
-  return packages.filter(
-    pkg =>
-      pkg.id !== current.id &&
-      pkg.status === 'completed' &&
-      pkg.year === current.year &&
-      monthIndex(pkg.month) === month &&
-      pkg.base.toUpperCase() === current.base.toUpperCase() &&
-      parseAircraftCode(pkg.aircraft).baseType === fleet
-  );
-}
+export { earlierVersionsOf } from '../../shared/package-versions';
 
 interface TripKey {
   id: number;

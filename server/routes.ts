@@ -66,6 +66,7 @@ import {
 } from './wideScheduleParser';
 import { buildLineCalendarItems } from './lib/wide-line-calendar';
 import { byPeriodNewestFirst } from '../shared/months';
+import { replacedPackages } from '../shared/package-versions';
 import {
   expandOperatingDates,
   periodMonthNumber,
@@ -636,7 +637,7 @@ export async function registerRoutes(app: Express) {
     try {
       // These aggregates are independent — run them concurrently instead of
       // paying five sequential Neon round-trips.
-      const [packages, historyCount, linkedCount, pairingCounts] =
+      const [packages, historyCount, linkedCount, pairingCounts, savedRows] =
         await Promise.all([
           storage.getBidPackages(),
           db.select({ count: sql<number>`count(*)::int` }).from(bidHistory),
@@ -651,10 +652,29 @@ export async function registerRoutes(app: Express) {
             })
             .from(pairings)
             .groupBy(pairings.bidPackageId),
+          // Saved trips and calendar entries on each package's trips, so the
+          // pilot knows what deleting an old copy would remove.
+          db.execute(sql`
+            SELECT p.bid_package_id AS id, count(*)::int AS saved
+            FROM (
+              SELECT pairing_id FROM user_favorites
+              UNION ALL
+              SELECT pairing_id FROM user_calendar_events
+              WHERE pairing_id IS NOT NULL
+            ) s
+            JOIN pairings p ON p.id = s.pairing_id
+            GROUP BY p.bid_package_id`),
         ]);
       const pairingCountMap = new Map(
         pairingCounts.map(row => [row.bidPackageId, row.count])
       );
+      const savedCountMap = new Map(
+        (savedRows.rows as Array<{ id: number; saved: number }>).map(row => [
+          Number(row.id),
+          Number(row.saved),
+        ])
+      );
+      const replaced = replacedPackages(packages);
 
       // All-months and reasons-report groupings are independent too.
       const [historyMonths, reasonsReports] = await Promise.all([
@@ -756,6 +776,9 @@ export async function registerRoutes(app: Express) {
           linkedRecords: reasons?.linkedCount || 0,
           pairingCount: pairingCountMap.get(p.id) || 0,
           positions: reasons?.positions || [],
+          /** Newer upload of the same month that replaces this one. */
+          replacedBy: replaced.get(p.id) ?? null,
+          savedCount: savedCountMap.get(p.id) || 0,
         };
       });
 

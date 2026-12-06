@@ -8,6 +8,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { SidebarMenuButton } from '@/components/ui/sidebar';
 import { formatBidPeriod } from '@shared/pbsFilterLabels';
+import { replacedPackages } from '@shared/package-versions';
 
 interface PackageSwitcherProps {
   bidPackages: any[];
@@ -29,8 +30,11 @@ export function PackageSwitcher({
     );
   }
 
+  // Older copies of a month that was uploaded again stay out of the list
+  // (they're managed in Data & uploads).
+  const replaced = replacedPackages(bidPackages);
   const sorted = bidPackages
-    .slice()
+    .filter(pkg => !replaced.has(pkg.id) || pkg.id === selectedPackage?.id)
     .sort(
       (a, b) =>
         new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime()
@@ -71,7 +75,7 @@ export function PackageSwitcher({
               </span>
             ) : null}
           </div>
-          {bidPackages.length > 1 && (
+          {sorted.length > 1 && (
             <ChevronsUpDown className="ml-auto h-4 w-4 shrink-0 text-sidebar-foreground/60" />
           )}
         </SidebarMenuButton>
