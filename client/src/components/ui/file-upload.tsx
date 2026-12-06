@@ -15,6 +15,34 @@ interface UploadResult {
     pairingsParsed: number;
     warnings: Array<{ pairingNumber: string; message: string }>;
   };
+  /** Saved trips and calendar entries moved from an earlier copy. */
+  savedTripsMove?: {
+    favorites: number;
+    calendar: number;
+    unmatched: number;
+  };
+}
+
+const plural = (count: number, one: string, many: string) =>
+  `${count} ${count === 1 ? one : many}`;
+
+/** What happened to saved work on earlier copies of this bid month. */
+export function savedWorkSummary(move: UploadResult['savedTripsMove']): string {
+  if (!move || move.favorites + move.calendar + move.unmatched === 0)
+    return 'Earlier versions and their saved work are preserved.';
+  const moved = [
+    move.favorites ? plural(move.favorites, 'saved trip', 'saved trips') : '',
+    move.calendar
+      ? plural(move.calendar, 'calendar entry', 'calendar entries')
+      : '',
+  ].filter(Boolean);
+  const parts = [];
+  if (moved.length) parts.push(`Moved ${moved.join(' and ')} to this copy.`);
+  if (move.unmatched)
+    parts.push(
+      `${plural(move.unmatched, 'item has', 'items have')} no matching trip and stayed on the earlier copy.`
+    );
+  return parts.join(' ');
 }
 
 interface FileUploadProps {
@@ -98,6 +126,9 @@ export function FileUpload({ onUpload }: FileUploadProps) {
               {warnings.length > 4 && (
                 <p>and {warnings.length - 4} more. Check these trips against the PDF.</p>
               )}
+              <p>
+                {savedWorkSummary((result as UploadResult)?.savedTripsMove)}
+              </p>
             </div>
           ),
           duration: Infinity,
@@ -109,7 +140,7 @@ export function FileUpload({ onUpload }: FileUploadProps) {
             (result as UploadResult)?.parseReport
               ? `: ${(result as UploadResult).parseReport!.pairingsParsed} trips read cleanly`
               : ''
-          }. Earlier versions and their saved work are preserved.`,
+          }. ${savedWorkSummary((result as UploadResult)?.savedTripsMove)}`,
         });
       }
 

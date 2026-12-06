@@ -9,7 +9,7 @@ import {
 } from './lib/category-seniority';
 import type { Express, NextFunction, Request, Response } from 'express';
 import { createServer, type Server } from 'http';
-import { storage } from './storage';
+import { storage, type SavedTripsMove } from './storage';
 import { accessControl, publicUser } from './lib/access-control';
 import { seedDatabase } from './seedData';
 import { pdfParser, type ParseReport } from './pdfParser';
@@ -860,9 +860,13 @@ export async function registerRoutes(app: Express) {
     seniority: number
   ) => {
     const lines = await storage.getWideScheduleLines(category);
-    const line = lines.find(candidate => candidate.pilotSeniority === seniority);
+    const line = lines.find(
+      candidate => candidate.pilotSeniority === seniority
+    );
     if (!line) return null;
-    const events = (Array.isArray(line.events) ? line.events : []) as WideScheduleEvent[];
+    const events = (
+      Array.isArray(line.events) ? line.events : []
+    ) as WideScheduleEvent[];
     const monthNumber = periodMonthNumber(category.month);
     if (!monthNumber) return null;
 
@@ -882,7 +886,9 @@ export async function registerRoutes(app: Express) {
       )[0];
     const codes = [
       ...new Set(
-        events.filter(event => event.type === 'pairing').map(event => event.code)
+        events
+          .filter(event => event.type === 'pairing')
+          .map(event => event.code)
       ),
     ];
     const candidates =
@@ -916,7 +922,10 @@ export async function registerRoutes(app: Express) {
           { month: monthNumber, year: category.year }
         ).includes(iso)
       );
-      return departingThatDay?.id ?? (sameNumber.length === 1 ? sameNumber[0].id : null);
+      return (
+        departingThatDay?.id ??
+        (sameNumber.length === 1 ? sameNumber[0].id : null)
+      );
     };
     return {
       month: category.month,
@@ -963,7 +972,12 @@ export async function registerRoutes(app: Express) {
       res.json(line);
     } catch (error) {
       console.error('Wide line lookup failed:', error);
-      return sendApiError(res, 500, 'Failed to read the wide schedule line.', 'CALENDAR_FAILED');
+      return sendApiError(
+        res,
+        500,
+        'Failed to read the wide schedule line.',
+        'CALENDAR_FAILED'
+      );
     }
   });
 
@@ -1115,6 +1129,7 @@ export async function registerRoutes(app: Express) {
         // function terminates. On Vercel, the runtime is killed once the response
         // is sent — background .then() chains never execute.
         let parseReport: ParseReport | undefined;
+        let savedTripsMove: SavedTripsMove | undefined;
         try {
           parseReport = await pdfParser.parseFile(
             req.file.buffer,
@@ -1235,6 +1250,25 @@ export async function registerRoutes(app: Express) {
               linkError
             );
           }
+
+          // Saved trips and calendar entries on an earlier copy of this bid
+          // month follow the pilot to the new one (best-effort: the upload
+          // itself has succeeded either way).
+          try {
+            savedTripsMove = await storage.moveSavedTripsToNewVersion(
+              bidPackage.id
+            );
+            if (savedTripsMove.favorites || savedTripsMove.calendar) {
+              console.log(
+                `Moved ${savedTripsMove.favorites} saved trips and ${savedTripsMove.calendar} calendar entries from packages ${savedTripsMove.fromPackageIds.join(', ')} to ${bidPackage.id}`
+              );
+            }
+          } catch (moveError) {
+            console.error(
+              'Could not move saved trips to the new upload:',
+              moveError
+            );
+          }
         } catch (parseError) {
           console.error(
             `File parsing failed for bid package ${bidPackage.id}:`,
@@ -1249,12 +1283,16 @@ export async function registerRoutes(app: Express) {
           );
         }
 
+        const moved =
+          (savedTripsMove?.favorites ?? 0) + (savedTripsMove?.calendar ?? 0);
         res.json({
           success: true,
           bidPackage,
           parseReport,
-          message:
-            'Bid package processed. Earlier versions and their saved work are preserved.',
+          savedTripsMove,
+          message: moved
+            ? `Bid package processed. Moved ${savedTripsMove!.favorites} saved trip${savedTripsMove!.favorites === 1 ? '' : 's'} and ${savedTripsMove!.calendar} calendar entr${savedTripsMove!.calendar === 1 ? 'y' : 'ies'} to this copy.`
+            : 'Bid package processed. Earlier versions and their saved work are preserved.',
         });
       } catch (error) {
         console.error('Error uploading bid package:', error);
@@ -1585,9 +1623,7 @@ export async function registerRoutes(app: Express) {
           bidHistory.year,
           bidHistory.base,
           bidHistory.aircraft
-        )
-        ;
-
+        );
       // Months are text, so SQL ordering was alphabetical (SEP before DEC).
       res.json(reports.sort(byPeriodNewestFirst));
     } catch (error) {
@@ -3039,7 +3075,12 @@ export async function registerRoutes(app: Express) {
       res.json(await storage.addCalendarActivity(parsed.data));
     } catch (error) {
       console.error('Error adding calendar entry:', error);
-      return sendApiError(res, 500, 'Failed to add calendar entry.', 'CALENDAR_FAILED');
+      return sendApiError(
+        res,
+        500,
+        'Failed to add calendar entry.',
+        'CALENDAR_FAILED'
+      );
     }
   });
 
@@ -3057,7 +3098,12 @@ export async function registerRoutes(app: Express) {
       res.json({ success: true });
     } catch (error) {
       console.error('Error removing calendar entry:', error);
-      return sendApiError(res, 500, 'Failed to remove calendar entry.', 'CALENDAR_FAILED');
+      return sendApiError(
+        res,
+        500,
+        'Failed to remove calendar entry.',
+        'CALENDAR_FAILED'
+      );
     }
   });
 

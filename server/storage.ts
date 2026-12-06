@@ -52,6 +52,10 @@ import { countOperatingInstances, monthNameToNumber } from './lib/bidSimulator';
 import { ensureWideScheduleStorage } from './lib/wide-schedule-storage';
 import { findSameDeparture } from './lib/calendar-events';
 import {
+  earlierVersionsOf,
+  matchTripsAcrossVersions,
+} from './lib/package-versions';
+import {
   eq,
   and,
   desc,
@@ -81,6 +85,16 @@ export type CoachPairing = Omit<
   Pairing,
   'fullTextBlock' | 'holdProbabilityReasoning'
 >;
+
+/** What moveSavedTripsToNewVersion moved, for the upload response. */
+export interface SavedTripsMove {
+  /** Earlier uploads of the same bid month that trips were moved from. */
+  fromPackageIds: number[];
+  favorites: number;
+  calendar: number;
+  /** Saved trips or calendar entries with no matching trip in the new copy. */
+  unmatched: number;
+}
 
 export interface IStorage {
   // User operations
@@ -118,6 +132,7 @@ export interface IStorage {
     }
   ): Promise<void>;
   deleteBidPackage(id: number): Promise<void>;
+  moveSavedTripsToNewVersion(newPackageId: number): Promise<SavedTripsMove>;
   deletePairingsForBidPackage(bidPackageId: number): Promise<void>;
   clearAllData(): Promise<void>;
   replaceWideScheduleLines(
@@ -665,6 +680,126 @@ export class DatabaseStorage implements IStorage {
     await db.delete(pairings).where(eq(pairings.bidPackageId, id));
     await db.delete(bidPackages).where(eq(bidPackages.id, id));
     console.log(`Deleted bid package ${id} and all associated data`);
+  }
+
+  /**
+   * After a bid package is uploaded again, point the pilot's saved trips and
+   * calendar entries from earlier copies of the same month at the matching
+   * trips in the new copy, so they show the corrected details. A trip already
+   * saved (or the same departure already on the calendar) in the new copy is
+   * merged rather than doubled. Trips with no match stay where they are, and
+   * the earlier copies themselves are kept.
+   */
+  async moveSavedTripsToNewVersion(
+    newPackageId: number
+  ): Promise<SavedTripsMove> {
+    const none: SavedTripsMove = {
+      fromPackageIds: [],
+      favorites: 0,
+      calendar: 0,
+      unmatched: 0,
+    };
+    const current = await this.getBidPackage(newPackageId);
+    if (!current || current.status !== 'completed') return none;
+    const earlier = earlierVersionsOf(current, await this.getBidPackages());
+    if (earlier.length === 0) return none;
+    const fromPackageIds = earlier.map(pkg => pkg.id);
+
+    const tripKey = {
+      id: pairings.id,
+      pairingNumber: pairings.pairingNumber,
+      effectiveDates: pairings.effectiveDates,
+    };
+    const [oldTrips, newTrips] = await Promise.all([
+      db
+        .select(tripKey)
+        .from(pairings)
+        .where(inArray(pairings.bidPackageId, fromPackageIds)),
+      db
+        .select(tripKey)
+        .from(pairings)
+        .where(eq(pairings.bidPackageId, newPackageId)),
+    ]);
+    const oldIds = oldTrips.map(trip => trip.id);
+    if (oldIds.length === 0) return { ...none, fromPackageIds };
+    const moves = matchTripsAcrossVersions(oldTrips, newTrips);
+    const targets = Array.from(new Set(moves.values()));
+
+    return db.transaction(async tx => {
+      let favorites = 0;
+      let calendar = 0;
+      let unmatched = 0;
+
+      const savedOld = await tx
+        .select()
+        .from(userFavorites)
+        .where(inArray(userFavorites.pairingId, oldIds));
+      const savedNew = targets.length
+        ? await tx
+            .select({
+              userId: userFavorites.userId,
+              pairingId: userFavorites.pairingId,
+            })
+            .from(userFavorites)
+            .where(inArray(userFavorites.pairingId, targets))
+        : [];
+      const saved = new Set(savedNew.map(f => `${f.userId}:${f.pairingId}`));
+      for (const favorite of savedOld) {
+        const target = moves.get(favorite.pairingId);
+        if (target === undefined) {
+          unmatched++;
+          continue;
+        }
+        const key = `${favorite.userId}:${target}`;
+        if (saved.has(key)) {
+          await tx
+            .delete(userFavorites)
+            .where(eq(userFavorites.id, favorite.id));
+        } else {
+          await tx
+            .update(userFavorites)
+            .set({ pairingId: target })
+            .where(eq(userFavorites.id, favorite.id));
+          saved.add(key);
+        }
+        favorites++;
+      }
+
+      const entriesOld = await tx
+        .select()
+        .from(userCalendarEvents)
+        .where(inArray(userCalendarEvents.pairingId, oldIds));
+      const entriesNew = targets.length
+        ? await tx
+            .select()
+            .from(userCalendarEvents)
+            .where(inArray(userCalendarEvents.pairingId, targets))
+        : [];
+      for (const entry of entriesOld) {
+        const target = moves.get(entry.pairingId!);
+        if (target === undefined) {
+          unmatched++;
+          continue;
+        }
+        const onCalendar = entriesNew.filter(
+          other => other.userId === entry.userId && other.pairingId === target
+        );
+        if (findSameDeparture(onCalendar, entry.startDate)) {
+          await tx
+            .delete(userCalendarEvents)
+            .where(eq(userCalendarEvents.id, entry.id));
+        } else {
+          await tx
+            .update(userCalendarEvents)
+            .set({ pairingId: target })
+            .where(eq(userCalendarEvents.id, entry.id));
+          entriesNew.push({ ...entry, pairingId: target });
+        }
+        calendar++;
+      }
+
+      return { fromPackageIds, favorites, calendar, unmatched };
+    });
   }
 
   async clearAllData(): Promise<void> {
