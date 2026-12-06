@@ -57,6 +57,7 @@ import { PairingComparisonSheet } from '@/components/pairing-comparison-sheet';
 import { CommuteFitControl } from '@/components/commute-fit-control';
 import { WelcomeIntro } from '@/components/onboarding/welcome-flow';
 import { WideScheduleUpload } from '@/components/wide-schedule-upload';
+import { SeniorityCheckDialog } from '@/components/seniority-check-dialog';
 import { useCommuteFit } from '@/hooks/use-commute-fit';
 
 // Code-split: these are only needed once the pilot opens the Calendar tab,
@@ -2034,6 +2035,13 @@ export default function Dashboard() {
       </SidebarInset>
 
       <MobileNav activeTab={activeTab} onTabChange={setActiveTab} />
+
+      <SeniorityCheckDialog
+        user={currentUser}
+        fallbackPosition={position}
+        bidPackages={bidPackages as any[]}
+        onSaved={applyProfile}
+      />
 
       <PairingComparisonSheet
         open={isComparisonOpen}
