@@ -127,6 +127,14 @@ export class PDFParser {
     return result.probability;
   }
 
+  /**
+   * Read one stored trip's report text again with the current parser (for
+   * fixing trips stored by an older version, see lib/reread-trips).
+   */
+  rereadBlock(block: string): ParsedPairing | null {
+    return this.parsePairingBlock(block, null);
+  }
+
   private extractTafbDays(tafb: string): number {
     const match = tafb.match(/(\d+)d/);
     return match ? parseInt(match[1]) : 1;

@@ -55,6 +55,7 @@ import {
   earlierVersionsOf,
   matchTripsAcrossVersions,
 } from './lib/package-versions';
+import { decideReread, type RereadTrip } from './lib/reread-trips';
 import {
   eq,
   and,
@@ -85,6 +86,23 @@ export type CoachPairing = Omit<
   Pairing,
   'fullTextBlock' | 'holdProbabilityReasoning'
 >;
+
+/** Per-package result of rereadStoredTrips. */
+export interface RereadSummary {
+  packages: Array<{
+    id: number;
+    month: string;
+    year: number;
+    base: string;
+    aircraft: string;
+    checked: number;
+    updated: number;
+    skipped: number;
+  }>;
+  checked: number;
+  updated: number;
+  skipped: number;
+}
 
 /** What moveSavedTripsToNewVersion moved, for the upload response. */
 export interface SavedTripsMove {
@@ -133,6 +151,9 @@ export interface IStorage {
   ): Promise<void>;
   deleteBidPackage(id: number): Promise<void>;
   moveSavedTripsToNewVersion(newPackageId: number): Promise<SavedTripsMove>;
+  rereadStoredTrips(
+    reread: (block: string) => RereadTrip | null
+  ): Promise<RereadSummary>;
   deletePairingsForBidPackage(bidPackageId: number): Promise<void>;
   clearAllData(): Promise<void>;
   replaceWideScheduleLines(
@@ -800,6 +821,96 @@ export class DatabaseStorage implements IStorage {
 
       return { fromPackageIds, favorites, calendar, unmatched };
     });
+  }
+
+  /**
+   * Read every stored trip's report text again with the current parser and
+   * update, in place, the legs, layovers, deadhead count and route of trips
+   * an older parser got wrong. Trip ids don't change, so saved trips and
+   * calendar entries stay attached. See lib/reread-trips for what is never
+   * overwritten. The parser is passed in (storage can't import it).
+   */
+  async rereadStoredTrips(
+    reread: (block: string) => RereadTrip | null
+  ): Promise<RereadSummary> {
+    const summary: RereadSummary = {
+      packages: [],
+      checked: 0,
+      updated: 0,
+      skipped: 0,
+    };
+    const packages = (await this.getBidPackages()).filter(
+      pkg => pkg.status === 'completed'
+    );
+    for (const pkg of packages) {
+      const trips = await db
+        .select({
+          id: pairings.id,
+          pairingNumber: pairings.pairingNumber,
+          flightSegments: pairings.flightSegments,
+          layovers: pairings.layovers,
+          deadheads: pairings.deadheads,
+          route: pairings.route,
+          fullTextBlock: pairings.fullTextBlock,
+        })
+        .from(pairings)
+        .where(eq(pairings.bidPackageId, pkg.id));
+      const updates: Array<{
+        id: number;
+        flightSegments: unknown[];
+        layovers: unknown[];
+        deadheads: number;
+        route: string;
+      }> = [];
+      let skipped = 0;
+      for (const trip of trips) {
+        let parsed: RereadTrip | null = null;
+        try {
+          parsed = trip.fullTextBlock ? reread(trip.fullTextBlock) : null;
+        } catch {
+          parsed = null;
+        }
+        const decision = decideReread(trip, parsed);
+        if (decision.kind === 'update')
+          updates.push({ id: trip.id, ...decision });
+        else if (decision.kind === 'skipped') skipped++;
+      }
+      if (updates.length > 0) {
+        await db.transaction(async tx => {
+          for (let i = 0; i < updates.length; i += 100) {
+            const rows = updates
+              .slice(i, i + 100)
+              .map(
+                u =>
+                  sql`(${u.id}::int, ${JSON.stringify(u.flightSegments)}::jsonb, ${JSON.stringify(u.layovers)}::jsonb, ${u.deadheads}::int, ${u.route}::text)`
+              );
+            await tx.execute(sql`
+              UPDATE pairings AS p
+              SET flight_segments = v.flight_segments,
+                  layovers = v.layovers,
+                  deadheads = v.deadheads,
+                  route = v.route
+              FROM (VALUES ${sql.join(rows, sql`, `)})
+                AS v(id, flight_segments, layovers, deadheads, route)
+              WHERE p.id = v.id AND p.bid_package_id = ${pkg.id}`);
+          }
+        });
+      }
+      summary.packages.push({
+        id: pkg.id,
+        month: pkg.month,
+        year: pkg.year,
+        base: pkg.base,
+        aircraft: pkg.aircraft,
+        checked: trips.length,
+        updated: updates.length,
+        skipped,
+      });
+      summary.checked += trips.length;
+      summary.updated += updates.length;
+      summary.skipped += skipped;
+    }
+    return summary;
   }
 
   async clearAllData(): Promise<void> {

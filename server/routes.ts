@@ -90,6 +90,7 @@ type ApiErrorCode =
   | 'BID_OUTCOMES_FAILED'
   | 'INVALID_INPUT'
   | 'CALENDAR_FAILED'
+  | 'REREAD_FAILED'
   | 'NOT_FOUND';
 
 function sendApiError(
@@ -540,6 +541,37 @@ export async function registerRoutes(app: Express) {
   // unlinked first — the linked_pairing_id FK would block pairing deletion
   // otherwise (same order the upload-time dedupe uses); they re-link on
   // the next matching upload.
+  // Re-read every stored trip with the current parser, fixing trips an older
+  // version read wrongly without re-uploading (trip ids, and so saved trips
+  // and calendar entries, are unchanged).
+  app.post('/api/bid-packages/reread', async (_req, res) => {
+    try {
+      const summary = await storage.rereadStoredTrips(block =>
+        pdfParser.rereadBlock(block)
+      );
+      try {
+        const { invalidatePairingContextCache } = await import('./ai/simpleAI');
+        for (const pkg of summary.packages) {
+          if (pkg.updated > 0) invalidatePairingContextCache(pkg.id);
+        }
+      } catch {
+        // The coach cache refreshes on its own; never fail the re-read over it.
+      }
+      console.log(
+        `Re-read ${summary.checked} trips: ${summary.updated} updated, ${summary.skipped} skipped`
+      );
+      res.json(summary);
+    } catch (error) {
+      console.error('Error re-reading stored trips:', error);
+      sendApiError(
+        res,
+        500,
+        'Could not re-read the stored trips. Nothing was changed for packages that failed.',
+        'REREAD_FAILED'
+      );
+    }
+  });
+
   app.delete('/api/bid-packages/:id', async (req, res) => {
     try {
       const bidPackageId = parseInt(req.params.id);

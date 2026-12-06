@@ -12,6 +12,7 @@ import {
   FileStack,
   ChevronDown,
   Trash2,
+  RefreshCw,
 } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from '@/hooks/use-toast';
@@ -108,6 +109,59 @@ export function DataManagementPanel({
     onError: (error: Error) => {
       toast({
         title: 'Delete failed',
+        description: error.message,
+        variant: 'destructive',
+      });
+    },
+  });
+
+  // Re-read stored trips with the current parser (fixes trips an older
+  // version read wrongly, without re-uploading).
+  const rereadMutation = useMutation({
+    mutationFn: async () => {
+      const response = await fetch('/api/bid-packages/reread', {
+        method: 'POST',
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body.message || 'Could not re-read the trips');
+      }
+      return response.json() as Promise<{
+        checked: number;
+        updated: number;
+        skipped: number;
+        packages: Array<{
+          month: string;
+          year: number;
+          base: string;
+          aircraft: string;
+          updated: number;
+        }>;
+      }>;
+    },
+    onSuccess: result => {
+      const fixed = result.packages.filter(pkg => pkg.updated > 0);
+      toast({
+        title:
+          result.updated > 0
+            ? `Fixed ${result.updated} trip${result.updated === 1 ? '' : 's'}`
+            : 'All trips already read correctly',
+        description:
+          fixed.length > 0
+            ? `${fixed
+                .map(
+                  pkg =>
+                    `${pkg.month} ${pkg.year} ${pkg.base} ${pkg.aircraft}: ${pkg.updated}`
+                )
+                .join(' · ')}. Saved trips and calendar entries stay attached.`
+            : `Checked ${result.checked} trips.`,
+      });
+      // Every view of the trips (list, details, calendar) should refetch.
+      queryClient.invalidateQueries();
+    },
+    onError: (error: Error) => {
+      toast({
+        title: 'Re-read failed',
         description: error.message,
         variant: 'destructive',
       });
@@ -546,6 +600,27 @@ export function DataManagementPanel({
                   )}
                 </>
               )}
+            </div>
+          )}
+          {bidPackages.list.length > 0 && (
+            <div className="mt-4 flex flex-col gap-2 border-t pt-3 sm:flex-row sm:items-center sm:justify-between">
+              <p className="text-xs text-muted-foreground">
+                Fix trips read by an older version of the app (for example a
+                missing deadhead or layover) without uploading again. Saved
+                trips and calendar entries stay attached.
+              </p>
+              <Button
+                variant="outline"
+                size="sm"
+                className="min-h-11 shrink-0 gap-1.5 sm:min-h-9"
+                onClick={() => rereadMutation.mutate()}
+                disabled={rereadMutation.isPending}
+              >
+                <RefreshCw
+                  className={`h-4 w-4 ${rereadMutation.isPending ? 'animate-spin' : ''}`}
+                />
+                {rereadMutation.isPending ? 'Re-reading…' : 'Re-read trips'}
+              </Button>
             </div>
           )}
         </CardContent>
