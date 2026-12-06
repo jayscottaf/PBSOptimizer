@@ -13,6 +13,8 @@ export const GLOSSARY: Record<string, string> = {
     'Scheduled flying time (brake release to parking), in HH.MM.',
   TAFB:
     'Time Away From Base — check-in to release, the full time you are away on the trip.',
+  'credit per day':
+    'Credit ÷ trip days. Compares a turn with a 4-day by what each pays for the days you give up.',
   'C/B ratio':
     'Credit ÷ block. Higher means more pay per hour actually flown.',
   layover:

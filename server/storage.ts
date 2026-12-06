@@ -1312,14 +1312,18 @@ export class DatabaseStorage implements IStorage {
           ) AS elem
         ), 0)`;
 
+      const creditPerDayExpr = sql`(CAST(${pairings.creditHours} AS numeric) / GREATEST(COALESCE(${pairings.pairingDays}, 1), 1))`;
+
       const sortColumnField =
         sortColumn === 'creditBlockRatio'
           ? efficiencyExpr
-          : sortColumn === 'tafb'
-            ? tafbMinutesExpr
-            : sortColumn === 'maxLayover'
-              ? maxLayoverMinutesExpr
-              : sortColumnMap[sortColumn] || pairings.pairingNumber;
+          : sortColumn === 'creditPerDay'
+            ? creditPerDayExpr
+            : sortColumn === 'tafb'
+              ? tafbMinutesExpr
+              : sortColumn === 'maxLayover'
+                ? maxLayoverMinutesExpr
+                : sortColumnMap[sortColumn] || pairings.pairingNumber;
 
       // Query all pairings (no LIMIT/OFFSET)
       const pairingsResult = await db

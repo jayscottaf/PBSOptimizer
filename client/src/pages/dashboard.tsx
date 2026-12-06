@@ -101,6 +101,7 @@ import { purgeUserCache, getCacheInfo } from '@/lib/offlineCache';
 import { api } from '@/lib/api';
 import { filterFieldMeta } from '@shared/pbsFilterLabels';
 import { maxLayoverMinutes } from '@/lib/layover';
+import { creditPerDay } from '@/lib/credit-per-day';
 import { detectConflicts, type ConflictInfo } from '@/lib/conflictDetection';
 import {
   Dialog,
@@ -1117,6 +1118,10 @@ export default function Dashboard() {
           bVal =
             parseFloat(b.creditHours?.toString() || '0') /
             (parseFloat(b.blockHours?.toString() || '0') || 1);
+          break;
+        case 'creditPerDay':
+          aVal = creditPerDay(a);
+          bVal = creditPerDay(b);
           break;
         case 'tafb': {
           aVal = printedDurationMinutes(a.tafb) || 0;

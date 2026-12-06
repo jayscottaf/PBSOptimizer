@@ -42,6 +42,7 @@ import {
   formatDepartureDates,
 } from '@/lib/pairingDates';
 import { maxLayoverMinutes, formatLayoverMinutes } from '@/lib/layover';
+import { creditPerDay } from '@/lib/credit-per-day';
 import {
   calculateDutyStartTime,
   calculateDutyEndTime,
@@ -633,6 +634,13 @@ function PairingTableImpl({
             </dd>
           </div>
           <div className="flex gap-2">
+            <dt className="w-20 shrink-0 font-medium">Credit/Day</dt>
+            <dd className="text-muted-foreground">
+              Credit ÷ trip days — compares short and long trips by pay for the
+              days you give up
+            </dd>
+          </div>
+          <div className="flex gap-2">
             <dt className="w-20 shrink-0 font-medium">C/B</dt>
             <dd className="text-muted-foreground">
               Credit ÷ block — higher means more pay per hour flown
@@ -722,6 +730,7 @@ function PairingTableImpl({
               {[
                 ['holdProbability', 'Estimated hold'],
                 ['creditHours', 'Credit'],
+                ['creditPerDay', 'Credit per day'],
                 ['pairingNumber', 'Pairing number'],
                 ['pairingDays', 'Trip length'],
                 ['tafb', 'Time away'],
@@ -824,6 +833,7 @@ function PairingTableImpl({
                         decimalHoursToMinutes(pairing.creditHours),
                         ':'
                       ),
+                      `${formatDuration(decimalHoursToMinutes(creditPerDay(pairing)), ':')} a day`,
                     ],
                     ['Days', String(pairing.pairingDays)],
                     [
@@ -845,10 +855,15 @@ function PairingTableImpl({
                       formatDuration(printedDurationMinutes(pairing.tafb), ':'),
                     ],
                     ['Layover', rowDisplay[index]?.layover],
-                  ].map(([label, value]) => (
+                  ].map(([label, value, detail]) => (
                     <div key={label as string}>
                       <dt className="text-xs text-muted-foreground">{label}</dt>
                       <dd className="mt-1 font-medium tabular-nums">{value}</dd>
+                      {detail && (
+                        <dd className="text-xs tabular-nums text-muted-foreground">
+                          {detail}
+                        </dd>
+                      )}
                     </div>
                   ))}
                 </dl>
@@ -933,6 +948,20 @@ function PairingTableImpl({
                   <div className="flex items-center space-x-1">
                     <span className="truncate">Credit</span>
                     {sortColumn === 'creditHours' && (
+                      <span className="text-blue-600 flex-shrink-0">
+                        {sortDirection === 'asc' ? '↑' : '↓'}
+                      </span>
+                    )}
+                  </div>
+                </th>
+                <th
+                  className="px-2 sm:px-4 py-2 sm:py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider min-w-[60px] sm:min-w-[80px] cursor-pointer hover:bg-muted/70"
+                  title="Credit ÷ trip days, HH:MM: compares a turn with a 4-day fairly"
+                  {...sortHeaderProps('creditPerDay')}
+                >
+                  <div className="flex items-center space-x-1">
+                    <span className="truncate">Credit/Day</span>
+                    {sortColumn === 'creditPerDay' && (
                       <span className="text-blue-600 flex-shrink-0">
                         {sortDirection === 'asc' ? '↑' : '↓'}
                       </span>
@@ -1026,7 +1055,11 @@ function PairingTableImpl({
                 Array.from({ length: 8 }).map((_, i) => (
                   <tr key={`skeleton-${i}`}>
                     <td
-                      colSpan={showDeleteButton ? 10 : 9}
+                      colSpan={
+                        10 +
+                        (showDeleteButton || showAddToCalendar ? 1 : 0) +
+                        (showDeleteButton ? 1 : 0)
+                      }
                       className="px-4 py-3"
                     >
                       <div className="h-4 bg-muted rounded animate-pulse" />
@@ -1036,7 +1069,11 @@ function PairingTableImpl({
               ) : isError ? (
                 <tr>
                   <td
-                    colSpan={showDeleteButton ? 10 : 9}
+                    colSpan={
+                      10 +
+                      (showDeleteButton || showAddToCalendar ? 1 : 0) +
+                      (showDeleteButton ? 1 : 0)
+                    }
                     className="px-6 py-8 text-center"
                   >
                     <p className="text-red-600 dark:text-red-400 font-medium">
@@ -1060,7 +1097,11 @@ function PairingTableImpl({
               ) : safePairings.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={showDeleteButton ? 10 : 9}
+                    colSpan={
+                      10 +
+                      (showDeleteButton || showAddToCalendar ? 1 : 0) +
+                      (showDeleteButton ? 1 : 0)
+                    }
                     className="px-6 py-8 text-center text-muted-foreground"
                   >
                     {hasActiveFilters
@@ -1271,6 +1312,14 @@ function PairingTableImpl({
                       <span className="font-mono text-xs sm:text-sm font-medium text-foreground">
                         {formatDuration(
                           decimalHoursToMinutes(pairing.creditHours),
+                          ':'
+                        )}
+                      </span>
+                    </td>
+                    <td className="px-2 sm:px-4 py-2 sm:py-4 whitespace-nowrap">
+                      <span className="font-mono text-xs sm:text-sm font-medium text-foreground">
+                        {formatDuration(
+                          decimalHoursToMinutes(creditPerDay(pairing)),
                           ':'
                         )}
                       </span>

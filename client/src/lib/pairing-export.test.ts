@@ -18,4 +18,6 @@ test('exports preserve duration units, CSV quoting, and neutralize spreadsheet f
   assert.match(pairingText(pairing), /Credit: 20:40/);
   assert.match(pairingText(pairing), /original text/);
   assert.equal(pairingsCsv([]).split('\r\n').length, 1);
+  const fourDay = pairingsCsv([{ ...pairing, pairingDays: 4 }]);
+  assert.match(fourDay, /"4","5:10"/);
 });

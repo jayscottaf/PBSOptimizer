@@ -3,6 +3,7 @@ import {
   formatDuration,
   printedDurationMinutes,
 } from '../../../shared/durations';
+import { creditPerDay } from './credit-per-day';
 
 interface ExportPairing {
   pairingNumber: string;
@@ -33,6 +34,7 @@ export function pairingsCsv(pairings: ExportPairing[]): string {
       'Block (HH:MM)',
       'Time away (HH:MM)',
       'Days',
+      'Credit/day (HH:MM)',
       'Estimated hold (%)',
     ],
   ];
@@ -45,6 +47,7 @@ export function pairingsCsv(pairings: ExportPairing[]): string {
       formatDuration(decimalHoursToMinutes(pairing.blockHours), ':'),
       formatDuration(printedDurationMinutes(pairing.tafb), ':'),
       pairing.pairingDays,
+      formatDuration(decimalHoursToMinutes(creditPerDay(pairing)), ':'),
       pairing.holdProbability,
     ]);
   return rows.map(row => row.map(csvCell).join(',')).join('\r\n');
