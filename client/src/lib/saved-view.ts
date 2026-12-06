@@ -6,11 +6,58 @@
  */
 const KEY = 'pbs.savedView.v1';
 
+/** The bid month the filters were set on, and the chip cutoffs then. */
+export interface ViewContext {
+  /** "2027-01" */
+  period: string;
+  /** High Credit/Day chip cutoff (decimal hours). */
+  creditPerDay: number | null;
+  /** High C/B chip cutoff. */
+  creditBlock: number | null;
+}
+
 export interface SavedView {
   filters: Record<string, unknown>;
   sortColumn?: string | null;
   sortDirection?: 'asc' | 'desc';
   hideConflicts?: boolean;
+  context?: ViewContext | null;
+}
+
+/** The filter keys the High Credit/Day and High C/B chips set. */
+const CHIP_KEYS = {
+  creditPerDay: 'averageDailyCreditMin',
+  creditBlock: 'efficiency',
+} as const;
+
+/**
+ * Filter changes for a move to another package. A different bid month drops
+ * Days off (dates from another month) and chip filters still at the old
+ * month's cutoff; the same month (a re-upload, another fleet) moves those
+ * chip filters to the new cutoff. Filters typed by hand are left alone.
+ * Returns only the keys to change (undefined = remove).
+ */
+export function filtersForNewPackage(
+  filters: Record<string, unknown>,
+  previous: ViewContext,
+  next: ViewContext
+): Record<string, unknown> {
+  const changes: Record<string, unknown> = {};
+  const sameMonth = previous.period === next.period;
+  if (!sameMonth && filters.preferredDaysOff !== undefined) {
+    changes.preferredDaysOff = undefined;
+  }
+  for (const chip of ['creditPerDay', 'creditBlock'] as const) {
+    const key = CHIP_KEYS[chip];
+    const value = filters[key];
+    const oldCutoff = previous[chip];
+    if (value === undefined || oldCutoff === null || value !== oldCutoff) {
+      continue;
+    }
+    if (!sameMonth || next[chip] === null) changes[key] = undefined;
+    else if (next[chip] !== oldCutoff) changes[key] = next[chip];
+  }
+  return changes;
 }
 
 /** Drop empty values; dates travel as ISO strings. */
@@ -53,6 +100,20 @@ export function parseView(raw: string | null): SavedView | null {
         typeof parsed.hideConflicts === 'boolean'
           ? parsed.hideConflicts
           : undefined,
+      context:
+        parsed.context && typeof parsed.context.period === 'string'
+          ? {
+              period: parsed.context.period,
+              creditPerDay:
+                typeof parsed.context.creditPerDay === 'number'
+                  ? parsed.context.creditPerDay
+                  : null,
+              creditBlock:
+                typeof parsed.context.creditBlock === 'number'
+                  ? parsed.context.creditBlock
+                  : null,
+            }
+          : null,
     };
   } catch {
     return null;

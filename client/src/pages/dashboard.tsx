@@ -111,7 +111,13 @@ import {
   highCreditPerDayCutoff,
 } from '@/lib/credit-per-day';
 import { creditBlockBands } from '@shared/credit-block';
-import { readSavedView, writeSavedView } from '@/lib/saved-view';
+import {
+  filtersForNewPackage,
+  readSavedView,
+  writeSavedView,
+  type ViewContext,
+} from '@/lib/saved-view';
+import { periodKey } from '@/lib/seniority-check';
 import { detectConflicts, type ConflictInfo } from '@/lib/conflictDetection';
 import {
   Dialog,
@@ -152,6 +158,10 @@ export default function Dashboard() {
   // or a new upload doesn't wipe them; only "Clear all" does.
   const [savedView] = useState(readSavedView);
   const viewRestored = useRef(false);
+  // Which bid month the filters were set on, with the chip cutoffs then.
+  const [viewContext, setViewContext] = useState<ViewContext | null>(
+    savedView?.context ?? null
+  );
   const [filters, setFilters] = useState<SearchFilters>({});
   const filtersRef = useRef<SearchFilters>({});
   const [debouncedFilters, setDebouncedFilters] = useState<SearchFilters>({});
@@ -1361,8 +1371,14 @@ export default function Dashboard() {
   // the empty first render can't overwrite it).
   useEffect(() => {
     if (!viewRestored.current) return;
-    writeSavedView({ filters, sortColumn, sortDirection, hideConflicts });
-  }, [filters, sortColumn, sortDirection, hideConflicts]);
+    writeSavedView({
+      filters,
+      sortColumn,
+      sortDirection,
+      hideConflicts,
+      context: viewContext,
+    });
+  }, [filters, sortColumn, sortDirection, hideConflicts, viewContext]);
 
   // Restore saved filters once, through the normal path so their chips and
   // labels are rebuilt.
@@ -1374,6 +1390,58 @@ export default function Dashboard() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Moving to another bid package: clear Days off and chip filters that
+  // belonged to the previous month; on the same month (a re-upload), move
+  // chip filters to the new copy's cutoffs. Waits for the package's trips,
+  // since the cutoffs come from them.
+  const currentPeriod = latestBidPackage ? periodKey(latestBidPackage) : null;
+  useEffect(() => {
+    if (!viewRestored.current || !currentPeriod || fullLocal.length === 0) {
+      return;
+    }
+    const next: ViewContext = {
+      period: currentPeriod,
+      creditPerDay: creditPerDayCutoff,
+      creditBlock: ratioBands?.high ?? null,
+    };
+    if (
+      viewContext &&
+      viewContext.period === next.period &&
+      viewContext.creditPerDay === next.creditPerDay &&
+      viewContext.creditBlock === next.creditBlock
+    ) {
+      return;
+    }
+    if (viewContext) {
+      const changes = filtersForNewPackage(
+        filtersRef.current as Record<string, unknown>,
+        viewContext,
+        next
+      );
+      if (Object.keys(changes).length > 0) {
+        handleFiltersChange(changes as SearchFilters);
+        const cleared = Object.entries(changes)
+          .filter(([, value]) => value === undefined)
+          .map(
+            ([key]) =>
+              ({
+                preferredDaysOff: 'Days off',
+                averageDailyCreditMin: 'High Credit/Day',
+                efficiency: 'High C/B',
+              })[key] ?? key
+          );
+        if (cleared.length > 0) {
+          toast({
+            title: 'Filters updated for this bid month',
+            description: `Cleared ${cleared.join(' and ')} from the previous month.`,
+          });
+        }
+      }
+    }
+    setViewContext(next);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentPeriod, fullLocal, creditPerDayCutoff, ratioBands]);
 
   const handleTripLengthFilter = (days: number) => {
     setFilters(prev => ({
