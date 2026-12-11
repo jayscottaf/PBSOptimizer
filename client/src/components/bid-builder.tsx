@@ -14,6 +14,7 @@ import { api, type BidExportResult } from '@/lib/api';
 import type {
   BidGroup,
   BidPreference,
+  CreditWindowType,
   DayOfWeek,
   DraftBid,
   PairingFilter,
@@ -52,6 +53,7 @@ import {
   CalendarOff,
   ClipboardCopy,
   Gauge,
+  Pencil,
   Play,
   Plus,
   ShieldCheck,
@@ -318,6 +320,11 @@ function summarizeFilter(filter?: PairingFilter): string {
       `carry-out ${filter.carryOutMin ?? 0}-${filter.carryOutMax ?? '∞'}d`
     );
   }
+  if (filter.departOnDOWs?.length) {
+    parts.push(
+      `departing ${filter.departOnDOWs.map(d => d.slice(0, 3)).join('/')}`
+    );
+  }
   return parts.length > 0 ? parts.join(', ') : 'any pairing';
 }
 
@@ -401,13 +408,15 @@ interface PreferenceFormState {
   pairingNumbers: string;
   limit: string;
   elseStartNext: boolean;
-  creditWindow: 'min' | 'max' | 'mid';
+  creditWindow: CreditWindowType;
   patternDaysOnMin: string;
   patternDaysOnMax: string;
   patternDaysOffMin: string;
   preferOffDates: Date[];
   /** Recurring weekdays off, e.g. ['Saturday','Sunday']. */
   preferOffDOWs: DayOfWeek[];
+  /** Award/Avoid: only trips departing on these weekdays. */
+  departOnDOWs: DayOfWeek[];
 }
 
 const WEEKDAYS: { value: DayOfWeek; short: string }[] = [
@@ -455,9 +464,12 @@ const EMPTY_FORM: PreferenceFormState = {
   patternDaysOffMin: '',
   preferOffDates: [],
   preferOffDOWs: [],
+  departOnDOWs: [],
 };
 
-function buildPreference(form: PreferenceFormState): BidPreference | null {
+export function buildPreference(
+  form: PreferenceFormState
+): BidPreference | null {
   const num = (value: string): number | undefined => {
     const parsed = parseFloat(value);
     return Number.isNaN(parsed) ? undefined : parsed;
@@ -520,6 +532,10 @@ function buildPreference(form: PreferenceFormState): BidPreference | null {
       .map(token => token.trim())
       .filter(Boolean);
     if (numbers.length > 0) filter.pairingNumbers = numbers;
+    const departing = WEEKDAYS.filter(d =>
+      form.departOnDOWs.includes(d.value)
+    ).map(d => d.value);
+    if (departing.length > 0) filter.departOnDOWs = departing;
     const pref: BidPreference = {
       type: form.kind,
       filter: Object.keys(filter).length > 0 ? filter : undefined,
@@ -582,6 +598,99 @@ function buildPreference(form: PreferenceFormState): BidPreference | null {
   return { type: 'clearScheduleStartNext' };
 }
 
+/** The form filled in from a saved preference, for editing it. */
+export function formFromPreference(pref: BidPreference): PreferenceFormState {
+  const filter = pref.filter ?? {};
+  const text = (value?: number) => (value === undefined ? '' : String(value));
+  const list = (value?: string[]) => (value?.length ? value.join(', ') : '');
+  return {
+    ...EMPTY_FORM,
+    kind: pref.type,
+    pairingDaysMin: text(filter.pairingDaysMin),
+    pairingDaysMax: text(filter.pairingDaysMax),
+    layoverCities: list(filter.layoverCities),
+    excludeLayoverCities: list(filter.excludeLayoverCities),
+    layoverCountMin: text(filter.layoverCountMin),
+    layoverCountMax: text(filter.layoverCountMax),
+    totalLayoverHoursMin: text(filter.totalLayoverHoursMin),
+    totalLayoverHoursMax: text(filter.totalLayoverHoursMax),
+    creditMin: text(filter.creditMin),
+    creditMax: text(filter.creditMax),
+    blockMin: text(filter.blockMin),
+    blockMax: text(filter.blockMax),
+    averageDailyCreditMin: text(filter.averageDailyCreditMin),
+    averageDailyCreditMax: text(filter.averageDailyCreditMax),
+    averageDailyBlockMin: text(filter.averageDailyBlockMin),
+    averageDailyBlockMax: text(filter.averageDailyBlockMax),
+    checkInHourMin: text(filter.checkInHourMin),
+    checkInHourMax: text(filter.checkInHourMax),
+    deadheadsMin: text(filter.deadheadsMin),
+    deadheadsMax: text(filter.deadheadsMax),
+    checkInStations: list(filter.checkInStations),
+    redeye:
+      filter.hasRedeye === true
+        ? 'has'
+        : filter.hasRedeye === false
+          ? 'none'
+          : '',
+    carryOutMin: text(filter.carryOutMin),
+    carryOutMax: text(filter.carryOutMax),
+    pairingNumbers: list(filter.pairingNumbers),
+    departOnDOWs: filter.departOnDOWs ?? [],
+    limit: text(pref.limit),
+    elseStartNext: !!pref.elseStartNext,
+    creditWindow: pref.creditWindow ?? EMPTY_FORM.creditWindow,
+    patternDaysOnMin: text(pref.patternDaysOnMin),
+    patternDaysOnMax: text(pref.patternDaysOnMax),
+    patternDaysOffMin: text(pref.patternDaysOffMin),
+    preferOffDates: (pref.preferOffDates ?? []).map(iso => {
+      const [y, m, d] = iso.split('-').map(Number);
+      return new Date(y, m - 1, d);
+    }),
+    preferOffDOWs: pref.preferOffDOWs ?? [],
+  };
+}
+
+/** JSON with keys sorted, so two preferences compare by content. */
+const canonicalPreference = (pref: BidPreference) =>
+  JSON.stringify(pref, (_key, value) =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(
+          Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1))
+        )
+      : value
+  );
+
+/**
+ * The preference to store after an edit. Unchanged edits keep the original
+ * (with its Auto-draft note); Prefer Off dates keep the order they were in,
+ * since PBS drops them from the end, with newly picked dates after them.
+ */
+export function mergeEditedPreference(
+  original: BidPreference,
+  edited: BidPreference
+): BidPreference {
+  const result: BidPreference = { ...edited };
+  if (
+    original.type === 'preferOff' &&
+    edited.type === 'preferOff' &&
+    original.preferOffDates?.length &&
+    edited.preferOffDates?.length
+  ) {
+    const picked = new Set(edited.preferOffDates);
+    const kept = original.preferOffDates.filter(date => picked.has(date));
+    const added = edited.preferOffDates.filter(
+      date => !original.preferOffDates!.includes(date)
+    );
+    result.preferOffDates = [...kept, ...added];
+  }
+  const originalContent = { ...original };
+  delete originalContent.why;
+  return canonicalPreference(originalContent) === canonicalPreference(result)
+    ? original
+    : result;
+}
+
 interface BidBuilderProps {
   bidPackageId?: number;
   userId?: number;
@@ -600,6 +709,11 @@ export function BidBuilder({
   const [draftSaved, setDraftSaved] = useState(true);
   const [confirmClear, setConfirmClear] = useState(false);
   const [addingToGroup, setAddingToGroup] = useState<number | null>(null);
+  // The preference being edited in place (the form replaces its row).
+  const [editing, setEditing] = useState<{
+    groupIndex: number;
+    prefIndex: number;
+  } | null>(null);
   const [form, setForm] = useState<PreferenceFormState>({ ...EMPTY_FORM });
   const [simulation, setSimulation] = useState<SimulationResult | null>(null);
   const [exported, setExported] = useState<BidExportResult | null>(null);
@@ -698,6 +812,7 @@ export function BidBuilder({
     mutationFn: () =>
       api.optimizeBid(bidPackageId!, userId, undefined, optimizeDepth),
     onSuccess: result => {
+      setEditing(null);
       setBid(result.bid);
       setSimulation(result.simulation);
       setExported(null);
@@ -723,6 +838,8 @@ export function BidBuilder({
   });
 
   const updateBid = (updater: (draft: DraftBid) => void) => {
+    // Positions shift when the draft changes, so close any open edit.
+    setEditing(null);
     setBid(prev => {
       const next = cloneBid(prev);
       updater(next);
@@ -745,14 +862,51 @@ export function BidBuilder({
     });
   };
 
+  const incompleteToast = () =>
+    toast({
+      title: 'Incomplete preference',
+      description:
+        form.kind === 'setConditionPattern'
+          ? 'Pattern needs days on (from and to) and days off.'
+          : 'Prefer Off needs at least one date or weekday selected.',
+      variant: 'destructive',
+    });
+
+  const startEdit = (groupIndex: number, prefIndex: number) => {
+    const pref = bid.groups[groupIndex]?.preferences[prefIndex];
+    if (!pref) return;
+    setAddingToGroup(null);
+    setForm(formFromPreference(pref));
+    setEditing({ groupIndex, prefIndex });
+  };
+
+  const saveEdit = () => {
+    if (!editing) return;
+    const { groupIndex, prefIndex } = editing;
+    const original = bid.groups[groupIndex]?.preferences[prefIndex];
+    const edited = buildPreference(form);
+    if (!original) {
+      setEditing(null);
+      return;
+    }
+    if (!edited) {
+      incompleteToast();
+      return;
+    }
+    const merged = mergeEditedPreference(original, edited);
+    if (merged !== original) {
+      updateBid(draft => {
+        draft.groups[groupIndex].preferences[prefIndex] = merged;
+      });
+    }
+    setEditing(null);
+    setForm({ ...EMPTY_FORM });
+  };
+
   const addPreference = (groupIndex: number) => {
     const pref = buildPreference(form);
     if (!pref) {
-      toast({
-        title: 'Incomplete preference',
-        description: 'Prefer Off needs at least one date or weekday selected.',
-        variant: 'destructive',
-      });
+      incompleteToast();
       return;
     }
     updateBid(draft => {
@@ -777,6 +931,7 @@ export function BidBuilder({
   };
 
   const applyTemplate = (template: BidTemplate) => {
+    setEditing(null);
     setBid(template.build());
     setSimulation(null);
     setExported(null);
@@ -797,6 +952,731 @@ export function BidBuilder({
       </Card>
     );
   }
+
+  // The preference form's fields, shared by "Add preference" and editing.
+  const preferenceFields = (
+    <>
+      <div className="space-y-1.5">
+        <Label>Preference type</Label>
+        <Select
+          value={form.kind}
+          onValueChange={value =>
+            setForm(prev => ({
+              ...prev,
+              kind: value as PreferenceKind,
+            }))
+          }
+        >
+          <SelectTrigger aria-label="Preference type">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {(Object.keys(PREFERENCE_LABELS) as PreferenceKind[]).map(kind => (
+              <SelectItem key={kind} value={kind}>
+                {PREFERENCE_LABELS[kind]}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+
+      {(form.kind === 'award' || form.kind === 'avoid') && (
+        <div className="grid grid-cols-2 gap-2">
+          <div className="col-span-2 mt-1 border-t border-border pt-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            Trip shape
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs" htmlFor="bid-field-2">
+              Days min
+            </Label>
+            <Input
+              id="bid-field-2"
+              type="number"
+              value={form.pairingDaysMin}
+              onChange={e =>
+                setForm(p => ({
+                  ...p,
+                  pairingDaysMin: e.target.value,
+                }))
+              }
+            />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs" htmlFor="bid-field-3">
+              Days max
+            </Label>
+            <Input
+              id="bid-field-3"
+              type="number"
+              value={form.pairingDaysMax}
+              onChange={e =>
+                setForm(p => ({
+                  ...p,
+                  pairingDaysMax: e.target.value,
+                }))
+              }
+            />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs" htmlFor="bid-field-4">
+              # Layovers min
+            </Label>
+            <Input
+              id="bid-field-4"
+              type="number"
+              min="0"
+              value={form.layoverCountMin}
+              onChange={e =>
+                setForm(p => ({
+                  ...p,
+                  layoverCountMin: e.target.value,
+                }))
+              }
+            />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs" htmlFor="bid-field-5">
+              # Layovers max
+            </Label>
+            <Input
+              id="bid-field-5"
+              type="number"
+              min="0"
+              value={form.layoverCountMax}
+              onChange={e =>
+                setForm(p => ({
+                  ...p,
+                  layoverCountMax: e.target.value,
+                }))
+              }
+            />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs" htmlFor="bid-field-6">
+              Deadheads min
+            </Label>
+            <Input
+              id="bid-field-6"
+              type="number"
+              min="0"
+              value={form.deadheadsMin}
+              onChange={e =>
+                setForm(p => ({
+                  ...p,
+                  deadheadsMin: e.target.value,
+                }))
+              }
+            />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs" htmlFor="bid-field-7">
+              Deadheads max
+            </Label>
+            <Input
+              id="bid-field-7"
+              type="number"
+              min="0"
+              value={form.deadheadsMax}
+              onChange={e =>
+                setForm(p => ({
+                  ...p,
+                  deadheadsMax: e.target.value,
+                }))
+              }
+            />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs" htmlFor="bid-field-8">
+              Carry-out days min
+            </Label>
+            <Input
+              id="bid-field-8"
+              type="number"
+              min="0"
+              value={form.carryOutMin}
+              onChange={e =>
+                setForm(p => ({
+                  ...p,
+                  carryOutMin: e.target.value,
+                }))
+              }
+            />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs" htmlFor="bid-field-9">
+              Carry-out days max
+            </Label>
+            <Input
+              id="bid-field-9"
+              type="number"
+              min="0"
+              value={form.carryOutMax}
+              onChange={e =>
+                setForm(p => ({
+                  ...p,
+                  carryOutMax: e.target.value,
+                }))
+              }
+            />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs">Redeye</Label>
+            <Select
+              value={form.redeye || 'any'}
+              onValueChange={value =>
+                setForm(p => ({
+                  ...p,
+                  redeye: (value === 'any' ? '' : value) as '' | 'has' | 'none',
+                }))
+              }
+            >
+              <SelectTrigger aria-label="Redeye">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="any">Either (no condition)</SelectItem>
+                <SelectItem value="has">Has a redeye leg</SelectItem>
+                <SelectItem value="none">No redeyes</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="col-span-2 mt-1 border-t border-border pt-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            Credit & block
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs" htmlFor="bid-field-10">
+              Credit min (hrs)
+            </Label>
+            <Input
+              id="bid-field-10"
+              type="number"
+              step="0.5"
+              value={form.creditMin}
+              onChange={e =>
+                setForm(p => ({
+                  ...p,
+                  creditMin: e.target.value,
+                }))
+              }
+            />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs" htmlFor="bid-field-11">
+              Credit max (hrs)
+            </Label>
+            <Input
+              id="bid-field-11"
+              type="number"
+              step="0.5"
+              value={form.creditMax}
+              onChange={e =>
+                setForm(p => ({
+                  ...p,
+                  creditMax: e.target.value,
+                }))
+              }
+            />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs" htmlFor="bid-field-12">
+              Block min (hrs)
+            </Label>
+            <Input
+              id="bid-field-12"
+              type="number"
+              step="0.5"
+              value={form.blockMin}
+              onChange={e =>
+                setForm(p => ({
+                  ...p,
+                  blockMin: e.target.value,
+                }))
+              }
+            />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs" htmlFor="bid-field-13">
+              Block max (hrs)
+            </Label>
+            <Input
+              id="bid-field-13"
+              type="number"
+              step="0.5"
+              value={form.blockMax}
+              onChange={e =>
+                setForm(p => ({
+                  ...p,
+                  blockMax: e.target.value,
+                }))
+              }
+            />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs" htmlFor="bid-field-14">
+              Avg daily credit min
+            </Label>
+            <Input
+              id="bid-field-14"
+              type="number"
+              step="0.25"
+              value={form.averageDailyCreditMin}
+              onChange={e =>
+                setForm(p => ({
+                  ...p,
+                  averageDailyCreditMin: e.target.value,
+                }))
+              }
+            />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs" htmlFor="bid-field-15">
+              Avg daily credit max
+            </Label>
+            <Input
+              id="bid-field-15"
+              type="number"
+              step="0.25"
+              value={form.averageDailyCreditMax}
+              onChange={e =>
+                setForm(p => ({
+                  ...p,
+                  averageDailyCreditMax: e.target.value,
+                }))
+              }
+            />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs" htmlFor="bid-field-16">
+              Avg daily block min
+            </Label>
+            <Input
+              id="bid-field-16"
+              type="number"
+              step="0.25"
+              value={form.averageDailyBlockMin}
+              onChange={e =>
+                setForm(p => ({
+                  ...p,
+                  averageDailyBlockMin: e.target.value,
+                }))
+              }
+            />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs" htmlFor="bid-field-17">
+              Avg daily block max
+            </Label>
+            <Input
+              id="bid-field-17"
+              type="number"
+              step="0.25"
+              value={form.averageDailyBlockMax}
+              onChange={e =>
+                setForm(p => ({
+                  ...p,
+                  averageDailyBlockMax: e.target.value,
+                }))
+              }
+            />
+          </div>
+          <div className="col-span-2 mt-1 border-t border-border pt-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            Layovers
+          </div>
+          <div className="col-span-2 space-y-1">
+            <Label className="text-xs" htmlFor="bid-field-18">
+              Layover cities (comma-separated)
+            </Label>
+            <Input
+              id="bid-field-18"
+              placeholder="BOS, MIA"
+              value={form.layoverCities}
+              onChange={e =>
+                setForm(p => ({
+                  ...p,
+                  layoverCities: e.target.value,
+                }))
+              }
+            />
+          </div>
+          <div className="col-span-2 space-y-1">
+            <Label className="text-xs" htmlFor="bid-field-19">
+              Exclude layover cities (comma-separated)
+            </Label>
+            <Input
+              id="bid-field-19"
+              placeholder="ORD, DFW"
+              value={form.excludeLayoverCities}
+              onChange={e =>
+                setForm(p => ({
+                  ...p,
+                  excludeLayoverCities: e.target.value,
+                }))
+              }
+            />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs" htmlFor="bid-field-20">
+              Total layover min (hrs)
+            </Label>
+            <Input
+              id="bid-field-20"
+              type="number"
+              step="0.5"
+              value={form.totalLayoverHoursMin}
+              onChange={e =>
+                setForm(p => ({
+                  ...p,
+                  totalLayoverHoursMin: e.target.value,
+                }))
+              }
+            />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs" htmlFor="bid-field-21">
+              Total layover max (hrs)
+            </Label>
+            <Input
+              id="bid-field-21"
+              type="number"
+              step="0.5"
+              value={form.totalLayoverHoursMax}
+              onChange={e =>
+                setForm(p => ({
+                  ...p,
+                  totalLayoverHoursMax: e.target.value,
+                }))
+              }
+            />
+          </div>
+          <div className="col-span-2 mt-1 border-t border-border pt-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            Check-in & specifics
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs" htmlFor="bid-field-22">
+              Check-in from (0-23)
+            </Label>
+            <Input
+              id="bid-field-22"
+              type="number"
+              min="0"
+              max="23"
+              value={form.checkInHourMin}
+              onChange={e =>
+                setForm(p => ({
+                  ...p,
+                  checkInHourMin: e.target.value,
+                }))
+              }
+            />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs" htmlFor="bid-field-23">
+              Check-in to (0-23)
+            </Label>
+            <Input
+              id="bid-field-23"
+              type="number"
+              min="0"
+              max="23"
+              value={form.checkInHourMax}
+              onChange={e =>
+                setForm(p => ({
+                  ...p,
+                  checkInHourMax: e.target.value,
+                }))
+              }
+            />
+          </div>
+          <div className="col-span-2 space-y-1">
+            <Label className="text-xs" htmlFor="bid-field-24">
+              Check-in stations (comma-separated)
+            </Label>
+            <Input
+              id="bid-field-24"
+              placeholder="JFK, LGA"
+              value={form.checkInStations}
+              onChange={e =>
+                setForm(p => ({
+                  ...p,
+                  checkInStations: e.target.value,
+                }))
+              }
+            />
+          </div>
+          <div className="col-span-2 space-y-1.5">
+            <Label className="text-xs">Departing on (optional)</Label>
+            <div className="flex flex-wrap gap-1">
+              {WEEKDAYS.map(day => {
+                const on = form.departOnDOWs.includes(day.value);
+                return (
+                  <Button
+                    key={day.value}
+                    type="button"
+                    size="sm"
+                    variant={on ? 'default' : 'outline'}
+                    className="h-7 px-2 text-xs"
+                    aria-pressed={on}
+                    data-testid={`depart-dow-${day.short.toLowerCase()}`}
+                    onClick={() =>
+                      setForm(p => ({
+                        ...p,
+                        departOnDOWs: on
+                          ? p.departOnDOWs.filter(d => d !== day.value)
+                          : [...p.departOnDOWs, day.value],
+                      }))
+                    }
+                  >
+                    {day.short}
+                  </Button>
+                );
+              })}
+            </div>
+          </div>
+          <div className="col-span-2 space-y-1">
+            <Label className="text-xs" htmlFor="bid-field-25">
+              Specific pairing numbers (optional)
+            </Label>
+            <Input
+              id="bid-field-25"
+              placeholder="7601, 7645"
+              value={form.pairingNumbers}
+              onChange={e =>
+                setForm(p => ({
+                  ...p,
+                  pairingNumbers: e.target.value,
+                }))
+              }
+            />
+          </div>
+          {form.kind === 'award' && (
+            <div className="space-y-1">
+              <Label className="text-xs" htmlFor="bid-field-26">
+                Limit (max awards)
+              </Label>
+              <Input
+                id="bid-field-26"
+                type="number"
+                min="1"
+                value={form.limit}
+                onChange={e =>
+                  setForm(p => ({
+                    ...p,
+                    limit: e.target.value,
+                  }))
+                }
+              />
+            </div>
+          )}
+          {form.kind === 'avoid' && (
+            <div className="flex items-center gap-2 pt-5">
+              <Switch
+                aria-label="Else Start Next"
+                checked={form.elseStartNext}
+                onCheckedChange={checked =>
+                  setForm(p => ({
+                    ...p,
+                    elseStartNext: checked,
+                  }))
+                }
+              />
+              <Label className="text-xs">Else Start Next</Label>
+            </div>
+          )}
+        </div>
+      )}
+
+      {form.kind === 'preferOff' && (
+        <div className="space-y-2">
+          <p className="text-xs text-muted-foreground">
+            Pick dates in true priority order awareness: list the most important
+            first — in Denial Mode, PBS drops Prefer Off dates from the END of
+            the list.
+          </p>
+          <Calendar
+            mode="multiple"
+            selected={form.preferOffDates}
+            onSelect={dates =>
+              setForm(p => ({
+                ...p,
+                preferOffDates: dates ?? [],
+              }))
+            }
+          />
+          {/* Recurring weekdays are a separate NAVBLUE form
+                              of Prefer Off; either or both may be set. */}
+          <div className="space-y-1.5 pt-1">
+            <Label className="text-xs">Every week (optional)</Label>
+            <div className="flex flex-wrap gap-1">
+              {WEEKDAYS.map(day => {
+                const on = form.preferOffDOWs.includes(day.value);
+                return (
+                  <Button
+                    key={day.value}
+                    type="button"
+                    size="sm"
+                    variant={on ? 'default' : 'outline'}
+                    className="h-7 px-2 text-xs"
+                    aria-pressed={on}
+                    data-testid={`preferoff-dow-${day.short.toLowerCase()}`}
+                    onClick={() =>
+                      setForm(p => ({
+                        ...p,
+                        preferOffDOWs: on
+                          ? p.preferOffDOWs.filter(d => d !== day.value)
+                          : [...p.preferOffDOWs, day.value],
+                      }))
+                    }
+                  >
+                    {day.short}
+                  </Button>
+                );
+              })}
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+              Applies to every one of these weekdays in the bid period — use
+              instead of, or alongside, specific dates.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <Switch
+              aria-label="Else Start Next"
+              checked={form.elseStartNext}
+              onCheckedChange={checked =>
+                setForm(p => ({
+                  ...p,
+                  elseStartNext: checked,
+                }))
+              }
+            />
+            <Label className="text-xs">Else Start Next</Label>
+          </div>
+        </div>
+      )}
+
+      {form.kind === 'setConditionCredit' && (
+        <div className="space-y-2">
+          <Select
+            value={form.creditWindow}
+            onValueChange={value =>
+              setForm(p => ({
+                ...p,
+                creditWindow: value as CreditWindowType,
+              }))
+            }
+          >
+            <SelectTrigger aria-label="Credit preference">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="max">
+                Maximum Credit (ALV to top of window)
+              </SelectItem>
+              <SelectItem value="min">
+                Minimum Credit (bottom of window to ALV)
+              </SelectItem>
+              <SelectItem value="mid">
+                Mid Credit (ALV ±5, cannot be capped)
+              </SelectItem>
+              <SelectItem value="normal">Normal Credit</SelectItem>
+            </SelectContent>
+          </Select>
+          <p className="text-xs text-muted-foreground">
+            Min/Max Credit bidders can be capped by seniority; without an exit,
+            PBS ignores a capped condition.
+          </p>
+          <div className="flex items-center gap-2">
+            <Switch
+              aria-label="Else Start Next"
+              checked={form.elseStartNext}
+              onCheckedChange={checked =>
+                setForm(p => ({
+                  ...p,
+                  elseStartNext: checked,
+                }))
+              }
+            />
+            <Label className="text-xs">Else Start Next</Label>
+          </div>
+        </div>
+      )}
+
+      {form.kind === 'setConditionPattern' && (
+        <div className="space-y-2">
+          <div className="grid grid-cols-3 gap-2">
+            <div className="space-y-1">
+              <Label className="text-xs" htmlFor="bid-field-27">
+                Days on (min)
+              </Label>
+              <Input
+                id="bid-field-27"
+                type="number"
+                min="1"
+                value={form.patternDaysOnMin}
+                onChange={e =>
+                  setForm(p => ({
+                    ...p,
+                    patternDaysOnMin: e.target.value,
+                  }))
+                }
+              />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs" htmlFor="bid-field-28">
+                Days on (max)
+              </Label>
+              <Input
+                id="bid-field-28"
+                type="number"
+                min="1"
+                value={form.patternDaysOnMax}
+                onChange={e =>
+                  setForm(p => ({
+                    ...p,
+                    patternDaysOnMax: e.target.value,
+                  }))
+                }
+              />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs" htmlFor="bid-field-29">
+                Days off (min)
+              </Label>
+              <Input
+                id="bid-field-29"
+                type="number"
+                min="1"
+                value={form.patternDaysOffMin}
+                onChange={e =>
+                  setForm(p => ({
+                    ...p,
+                    patternDaysOffMin: e.target.value,
+                  }))
+                }
+              />
+            </div>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Shapes the whole line: work stretches of min–max days separated by
+            at least the given days off. Exported exactly; not yet scored by
+            Simulate.
+          </p>
+          <div className="flex items-center gap-2">
+            <Switch
+              aria-label="Else Start Next"
+              checked={form.elseStartNext}
+              onCheckedChange={checked =>
+                setForm(p => ({
+                  ...p,
+                  elseStartNext: checked,
+                }))
+              }
+            />
+            <Label className="text-xs">Else Start Next</Label>
+          </div>
+        </div>
+      )}
+    </>
+  );
 
   const templatesVisible = showTemplates || preferenceCount === 0;
 
@@ -838,6 +1718,7 @@ export function BidBuilder({
                 setExported(null);
                 setOptimizerRationale([]);
                 setAddingToGroup(null);
+                setEditing(null);
               }}
             >
               Clear draft
@@ -1152,6 +2033,35 @@ export function BidBuilder({
                         (pref: BidPreference, prefIndex: number) => {
                           const style = PREFERENCE_STYLE[pref.type];
                           const PrefIcon = style.icon;
+                          if (
+                            editing?.groupIndex === groupIndex &&
+                            editing.prefIndex === prefIndex
+                          ) {
+                            return (
+                              <div
+                                key={prefIndex}
+                                className="space-y-3 rounded border border-l-4 border-primary/60 p-3"
+                                data-testid={`edit-preference-${groupIndex}-${prefIndex}`}
+                              >
+                                <p className="text-xs font-medium text-muted-foreground">
+                                  Editing preference {prefIndex + 1}
+                                </p>
+                                {preferenceFields}
+                                <div className="flex gap-2">
+                                  <Button size="sm" onClick={saveEdit}>
+                                    Save changes
+                                  </Button>
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => setEditing(null)}
+                                  >
+                                    Cancel
+                                  </Button>
+                                </div>
+                              </div>
+                            );
+                          }
                           return (
                             <div
                               key={prefIndex}
@@ -1166,6 +2076,18 @@ export function BidBuilder({
                                 </span>
                                 {summarizePreference(pref)}
                               </span>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="h-9 w-9 shrink-0 p-0"
+                                onClick={() => startEdit(groupIndex, prefIndex)}
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                                <span className="sr-only">
+                                  Edit preference {prefIndex + 1} in group{' '}
+                                  {groupIndex + 1}
+                                </span>
+                              </Button>
                               <Button
                                 variant="ghost"
                                 size="sm"
@@ -1224,813 +2146,7 @@ export function BidBuilder({
 
                       {addingToGroup === groupIndex ? (
                         <div className="space-y-3 rounded border p-3">
-                          <div className="space-y-1.5">
-                            <Label>Preference type</Label>
-                            <Select
-                              value={form.kind}
-                              onValueChange={value =>
-                                setForm(prev => ({
-                                  ...prev,
-                                  kind: value as PreferenceKind,
-                                }))
-                              }
-                            >
-                              <SelectTrigger aria-label="Preference type">
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {(
-                                  Object.keys(
-                                    PREFERENCE_LABELS
-                                  ) as PreferenceKind[]
-                                ).map(kind => (
-                                  <SelectItem key={kind} value={kind}>
-                                    {PREFERENCE_LABELS[kind]}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                          </div>
-
-                          {(form.kind === 'award' || form.kind === 'avoid') && (
-                            <div className="grid grid-cols-2 gap-2">
-                              <div className="col-span-2 mt-1 border-t border-border pt-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                                Trip shape
-                              </div>
-                              <div className="space-y-1">
-                                <Label
-                                  className="text-xs"
-                                  htmlFor="bid-field-2"
-                                >
-                                  Days min
-                                </Label>
-                                <Input
-                                  id="bid-field-2"
-                                  type="number"
-                                  value={form.pairingDaysMin}
-                                  onChange={e =>
-                                    setForm(p => ({
-                                      ...p,
-                                      pairingDaysMin: e.target.value,
-                                    }))
-                                  }
-                                />
-                              </div>
-                              <div className="space-y-1">
-                                <Label
-                                  className="text-xs"
-                                  htmlFor="bid-field-3"
-                                >
-                                  Days max
-                                </Label>
-                                <Input
-                                  id="bid-field-3"
-                                  type="number"
-                                  value={form.pairingDaysMax}
-                                  onChange={e =>
-                                    setForm(p => ({
-                                      ...p,
-                                      pairingDaysMax: e.target.value,
-                                    }))
-                                  }
-                                />
-                              </div>
-                              <div className="space-y-1">
-                                <Label
-                                  className="text-xs"
-                                  htmlFor="bid-field-4"
-                                >
-                                  # Layovers min
-                                </Label>
-                                <Input
-                                  id="bid-field-4"
-                                  type="number"
-                                  min="0"
-                                  value={form.layoverCountMin}
-                                  onChange={e =>
-                                    setForm(p => ({
-                                      ...p,
-                                      layoverCountMin: e.target.value,
-                                    }))
-                                  }
-                                />
-                              </div>
-                              <div className="space-y-1">
-                                <Label
-                                  className="text-xs"
-                                  htmlFor="bid-field-5"
-                                >
-                                  # Layovers max
-                                </Label>
-                                <Input
-                                  id="bid-field-5"
-                                  type="number"
-                                  min="0"
-                                  value={form.layoverCountMax}
-                                  onChange={e =>
-                                    setForm(p => ({
-                                      ...p,
-                                      layoverCountMax: e.target.value,
-                                    }))
-                                  }
-                                />
-                              </div>
-                              <div className="space-y-1">
-                                <Label
-                                  className="text-xs"
-                                  htmlFor="bid-field-6"
-                                >
-                                  Deadheads min
-                                </Label>
-                                <Input
-                                  id="bid-field-6"
-                                  type="number"
-                                  min="0"
-                                  value={form.deadheadsMin}
-                                  onChange={e =>
-                                    setForm(p => ({
-                                      ...p,
-                                      deadheadsMin: e.target.value,
-                                    }))
-                                  }
-                                />
-                              </div>
-                              <div className="space-y-1">
-                                <Label
-                                  className="text-xs"
-                                  htmlFor="bid-field-7"
-                                >
-                                  Deadheads max
-                                </Label>
-                                <Input
-                                  id="bid-field-7"
-                                  type="number"
-                                  min="0"
-                                  value={form.deadheadsMax}
-                                  onChange={e =>
-                                    setForm(p => ({
-                                      ...p,
-                                      deadheadsMax: e.target.value,
-                                    }))
-                                  }
-                                />
-                              </div>
-                              <div className="space-y-1">
-                                <Label
-                                  className="text-xs"
-                                  htmlFor="bid-field-8"
-                                >
-                                  Carry-out days min
-                                </Label>
-                                <Input
-                                  id="bid-field-8"
-                                  type="number"
-                                  min="0"
-                                  value={form.carryOutMin}
-                                  onChange={e =>
-                                    setForm(p => ({
-                                      ...p,
-                                      carryOutMin: e.target.value,
-                                    }))
-                                  }
-                                />
-                              </div>
-                              <div className="space-y-1">
-                                <Label
-                                  className="text-xs"
-                                  htmlFor="bid-field-9"
-                                >
-                                  Carry-out days max
-                                </Label>
-                                <Input
-                                  id="bid-field-9"
-                                  type="number"
-                                  min="0"
-                                  value={form.carryOutMax}
-                                  onChange={e =>
-                                    setForm(p => ({
-                                      ...p,
-                                      carryOutMax: e.target.value,
-                                    }))
-                                  }
-                                />
-                              </div>
-                              <div className="space-y-1">
-                                <Label className="text-xs">Redeye</Label>
-                                <Select
-                                  value={form.redeye || 'any'}
-                                  onValueChange={value =>
-                                    setForm(p => ({
-                                      ...p,
-                                      redeye: (value === 'any' ? '' : value) as
-                                        | ''
-                                        | 'has'
-                                        | 'none',
-                                    }))
-                                  }
-                                >
-                                  <SelectTrigger aria-label="Redeye">
-                                    <SelectValue />
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    <SelectItem value="any">
-                                      Either (no condition)
-                                    </SelectItem>
-                                    <SelectItem value="has">
-                                      Has a redeye leg
-                                    </SelectItem>
-                                    <SelectItem value="none">
-                                      No redeyes
-                                    </SelectItem>
-                                  </SelectContent>
-                                </Select>
-                              </div>
-                              <div className="col-span-2 mt-1 border-t border-border pt-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                                Credit & block
-                              </div>
-                              <div className="space-y-1">
-                                <Label
-                                  className="text-xs"
-                                  htmlFor="bid-field-10"
-                                >
-                                  Credit min (hrs)
-                                </Label>
-                                <Input
-                                  id="bid-field-10"
-                                  type="number"
-                                  step="0.5"
-                                  value={form.creditMin}
-                                  onChange={e =>
-                                    setForm(p => ({
-                                      ...p,
-                                      creditMin: e.target.value,
-                                    }))
-                                  }
-                                />
-                              </div>
-                              <div className="space-y-1">
-                                <Label
-                                  className="text-xs"
-                                  htmlFor="bid-field-11"
-                                >
-                                  Credit max (hrs)
-                                </Label>
-                                <Input
-                                  id="bid-field-11"
-                                  type="number"
-                                  step="0.5"
-                                  value={form.creditMax}
-                                  onChange={e =>
-                                    setForm(p => ({
-                                      ...p,
-                                      creditMax: e.target.value,
-                                    }))
-                                  }
-                                />
-                              </div>
-                              <div className="space-y-1">
-                                <Label
-                                  className="text-xs"
-                                  htmlFor="bid-field-12"
-                                >
-                                  Block min (hrs)
-                                </Label>
-                                <Input
-                                  id="bid-field-12"
-                                  type="number"
-                                  step="0.5"
-                                  value={form.blockMin}
-                                  onChange={e =>
-                                    setForm(p => ({
-                                      ...p,
-                                      blockMin: e.target.value,
-                                    }))
-                                  }
-                                />
-                              </div>
-                              <div className="space-y-1">
-                                <Label
-                                  className="text-xs"
-                                  htmlFor="bid-field-13"
-                                >
-                                  Block max (hrs)
-                                </Label>
-                                <Input
-                                  id="bid-field-13"
-                                  type="number"
-                                  step="0.5"
-                                  value={form.blockMax}
-                                  onChange={e =>
-                                    setForm(p => ({
-                                      ...p,
-                                      blockMax: e.target.value,
-                                    }))
-                                  }
-                                />
-                              </div>
-                              <div className="space-y-1">
-                                <Label
-                                  className="text-xs"
-                                  htmlFor="bid-field-14"
-                                >
-                                  Avg daily credit min
-                                </Label>
-                                <Input
-                                  id="bid-field-14"
-                                  type="number"
-                                  step="0.25"
-                                  value={form.averageDailyCreditMin}
-                                  onChange={e =>
-                                    setForm(p => ({
-                                      ...p,
-                                      averageDailyCreditMin: e.target.value,
-                                    }))
-                                  }
-                                />
-                              </div>
-                              <div className="space-y-1">
-                                <Label
-                                  className="text-xs"
-                                  htmlFor="bid-field-15"
-                                >
-                                  Avg daily credit max
-                                </Label>
-                                <Input
-                                  id="bid-field-15"
-                                  type="number"
-                                  step="0.25"
-                                  value={form.averageDailyCreditMax}
-                                  onChange={e =>
-                                    setForm(p => ({
-                                      ...p,
-                                      averageDailyCreditMax: e.target.value,
-                                    }))
-                                  }
-                                />
-                              </div>
-                              <div className="space-y-1">
-                                <Label
-                                  className="text-xs"
-                                  htmlFor="bid-field-16"
-                                >
-                                  Avg daily block min
-                                </Label>
-                                <Input
-                                  id="bid-field-16"
-                                  type="number"
-                                  step="0.25"
-                                  value={form.averageDailyBlockMin}
-                                  onChange={e =>
-                                    setForm(p => ({
-                                      ...p,
-                                      averageDailyBlockMin: e.target.value,
-                                    }))
-                                  }
-                                />
-                              </div>
-                              <div className="space-y-1">
-                                <Label
-                                  className="text-xs"
-                                  htmlFor="bid-field-17"
-                                >
-                                  Avg daily block max
-                                </Label>
-                                <Input
-                                  id="bid-field-17"
-                                  type="number"
-                                  step="0.25"
-                                  value={form.averageDailyBlockMax}
-                                  onChange={e =>
-                                    setForm(p => ({
-                                      ...p,
-                                      averageDailyBlockMax: e.target.value,
-                                    }))
-                                  }
-                                />
-                              </div>
-                              <div className="col-span-2 mt-1 border-t border-border pt-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                                Layovers
-                              </div>
-                              <div className="col-span-2 space-y-1">
-                                <Label
-                                  className="text-xs"
-                                  htmlFor="bid-field-18"
-                                >
-                                  Layover cities (comma-separated)
-                                </Label>
-                                <Input
-                                  id="bid-field-18"
-                                  placeholder="BOS, MIA"
-                                  value={form.layoverCities}
-                                  onChange={e =>
-                                    setForm(p => ({
-                                      ...p,
-                                      layoverCities: e.target.value,
-                                    }))
-                                  }
-                                />
-                              </div>
-                              <div className="col-span-2 space-y-1">
-                                <Label
-                                  className="text-xs"
-                                  htmlFor="bid-field-19"
-                                >
-                                  Exclude layover cities (comma-separated)
-                                </Label>
-                                <Input
-                                  id="bid-field-19"
-                                  placeholder="ORD, DFW"
-                                  value={form.excludeLayoverCities}
-                                  onChange={e =>
-                                    setForm(p => ({
-                                      ...p,
-                                      excludeLayoverCities: e.target.value,
-                                    }))
-                                  }
-                                />
-                              </div>
-                              <div className="space-y-1">
-                                <Label
-                                  className="text-xs"
-                                  htmlFor="bid-field-20"
-                                >
-                                  Total layover min (hrs)
-                                </Label>
-                                <Input
-                                  id="bid-field-20"
-                                  type="number"
-                                  step="0.5"
-                                  value={form.totalLayoverHoursMin}
-                                  onChange={e =>
-                                    setForm(p => ({
-                                      ...p,
-                                      totalLayoverHoursMin: e.target.value,
-                                    }))
-                                  }
-                                />
-                              </div>
-                              <div className="space-y-1">
-                                <Label
-                                  className="text-xs"
-                                  htmlFor="bid-field-21"
-                                >
-                                  Total layover max (hrs)
-                                </Label>
-                                <Input
-                                  id="bid-field-21"
-                                  type="number"
-                                  step="0.5"
-                                  value={form.totalLayoverHoursMax}
-                                  onChange={e =>
-                                    setForm(p => ({
-                                      ...p,
-                                      totalLayoverHoursMax: e.target.value,
-                                    }))
-                                  }
-                                />
-                              </div>
-                              <div className="col-span-2 mt-1 border-t border-border pt-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                                Check-in & specifics
-                              </div>
-                              <div className="space-y-1">
-                                <Label
-                                  className="text-xs"
-                                  htmlFor="bid-field-22"
-                                >
-                                  Check-in from (0-23)
-                                </Label>
-                                <Input
-                                  id="bid-field-22"
-                                  type="number"
-                                  min="0"
-                                  max="23"
-                                  value={form.checkInHourMin}
-                                  onChange={e =>
-                                    setForm(p => ({
-                                      ...p,
-                                      checkInHourMin: e.target.value,
-                                    }))
-                                  }
-                                />
-                              </div>
-                              <div className="space-y-1">
-                                <Label
-                                  className="text-xs"
-                                  htmlFor="bid-field-23"
-                                >
-                                  Check-in to (0-23)
-                                </Label>
-                                <Input
-                                  id="bid-field-23"
-                                  type="number"
-                                  min="0"
-                                  max="23"
-                                  value={form.checkInHourMax}
-                                  onChange={e =>
-                                    setForm(p => ({
-                                      ...p,
-                                      checkInHourMax: e.target.value,
-                                    }))
-                                  }
-                                />
-                              </div>
-                              <div className="col-span-2 space-y-1">
-                                <Label
-                                  className="text-xs"
-                                  htmlFor="bid-field-24"
-                                >
-                                  Check-in stations (comma-separated)
-                                </Label>
-                                <Input
-                                  id="bid-field-24"
-                                  placeholder="JFK, LGA"
-                                  value={form.checkInStations}
-                                  onChange={e =>
-                                    setForm(p => ({
-                                      ...p,
-                                      checkInStations: e.target.value,
-                                    }))
-                                  }
-                                />
-                              </div>
-                              <div className="col-span-2 space-y-1">
-                                <Label
-                                  className="text-xs"
-                                  htmlFor="bid-field-25"
-                                >
-                                  Specific pairing numbers (optional)
-                                </Label>
-                                <Input
-                                  id="bid-field-25"
-                                  placeholder="7601, 7645"
-                                  value={form.pairingNumbers}
-                                  onChange={e =>
-                                    setForm(p => ({
-                                      ...p,
-                                      pairingNumbers: e.target.value,
-                                    }))
-                                  }
-                                />
-                              </div>
-                              {form.kind === 'award' && (
-                                <div className="space-y-1">
-                                  <Label
-                                    className="text-xs"
-                                    htmlFor="bid-field-26"
-                                  >
-                                    Limit (max awards)
-                                  </Label>
-                                  <Input
-                                    id="bid-field-26"
-                                    type="number"
-                                    min="1"
-                                    value={form.limit}
-                                    onChange={e =>
-                                      setForm(p => ({
-                                        ...p,
-                                        limit: e.target.value,
-                                      }))
-                                    }
-                                  />
-                                </div>
-                              )}
-                              {form.kind === 'avoid' && (
-                                <div className="flex items-center gap-2 pt-5">
-                                  <Switch
-                                    aria-label="Else Start Next"
-                                    checked={form.elseStartNext}
-                                    onCheckedChange={checked =>
-                                      setForm(p => ({
-                                        ...p,
-                                        elseStartNext: checked,
-                                      }))
-                                    }
-                                  />
-                                  <Label className="text-xs">
-                                    Else Start Next
-                                  </Label>
-                                </div>
-                              )}
-                            </div>
-                          )}
-
-                          {form.kind === 'preferOff' && (
-                            <div className="space-y-2">
-                              <p className="text-xs text-muted-foreground">
-                                Pick dates in true priority order awareness:
-                                list the most important first — in Denial Mode,
-                                PBS drops Prefer Off dates from the END of the
-                                list.
-                              </p>
-                              <Calendar
-                                mode="multiple"
-                                selected={form.preferOffDates}
-                                onSelect={dates =>
-                                  setForm(p => ({
-                                    ...p,
-                                    preferOffDates: dates ?? [],
-                                  }))
-                                }
-                              />
-                              {/* Recurring weekdays are a separate NAVBLUE form
-                              of Prefer Off; either or both may be set. */}
-                              <div className="space-y-1.5 pt-1">
-                                <Label className="text-xs">
-                                  Every week (optional)
-                                </Label>
-                                <div className="flex flex-wrap gap-1">
-                                  {WEEKDAYS.map(day => {
-                                    const on = form.preferOffDOWs.includes(
-                                      day.value
-                                    );
-                                    return (
-                                      <Button
-                                        key={day.value}
-                                        type="button"
-                                        size="sm"
-                                        variant={on ? 'default' : 'outline'}
-                                        className="h-7 px-2 text-xs"
-                                        aria-pressed={on}
-                                        data-testid={`preferoff-dow-${day.short.toLowerCase()}`}
-                                        onClick={() =>
-                                          setForm(p => ({
-                                            ...p,
-                                            preferOffDOWs: on
-                                              ? p.preferOffDOWs.filter(
-                                                  d => d !== day.value
-                                                )
-                                              : [...p.preferOffDOWs, day.value],
-                                          }))
-                                        }
-                                      >
-                                        {day.short}
-                                      </Button>
-                                    );
-                                  })}
-                                </div>
-                                <p className="text-[11px] text-muted-foreground">
-                                  Applies to every one of these weekdays in the
-                                  bid period — use instead of, or alongside,
-                                  specific dates.
-                                </p>
-                              </div>
-                              <div className="flex items-center gap-2">
-                                <Switch
-                                  aria-label="Else Start Next"
-                                  checked={form.elseStartNext}
-                                  onCheckedChange={checked =>
-                                    setForm(p => ({
-                                      ...p,
-                                      elseStartNext: checked,
-                                    }))
-                                  }
-                                />
-                                <Label className="text-xs">
-                                  Else Start Next
-                                </Label>
-                              </div>
-                            </div>
-                          )}
-
-                          {form.kind === 'setConditionCredit' && (
-                            <div className="space-y-2">
-                              <Select
-                                value={form.creditWindow}
-                                onValueChange={value =>
-                                  setForm(p => ({
-                                    ...p,
-                                    creditWindow: value as
-                                      | 'min'
-                                      | 'max'
-                                      | 'mid',
-                                  }))
-                                }
-                              >
-                                <SelectTrigger aria-label="Credit preference">
-                                  <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value="max">
-                                    Maximum Credit (ALV to top of window)
-                                  </SelectItem>
-                                  <SelectItem value="min">
-                                    Minimum Credit (bottom of window to ALV)
-                                  </SelectItem>
-                                  <SelectItem value="mid">
-                                    Mid Credit (ALV ±5, cannot be capped)
-                                  </SelectItem>
-                                </SelectContent>
-                              </Select>
-                              <p className="text-xs text-muted-foreground">
-                                Min/Max Credit bidders can be capped by
-                                seniority; without an exit, PBS ignores a capped
-                                condition.
-                              </p>
-                              <div className="flex items-center gap-2">
-                                <Switch
-                                  aria-label="Else Start Next"
-                                  checked={form.elseStartNext}
-                                  onCheckedChange={checked =>
-                                    setForm(p => ({
-                                      ...p,
-                                      elseStartNext: checked,
-                                    }))
-                                  }
-                                />
-                                <Label className="text-xs">
-                                  Else Start Next
-                                </Label>
-                              </div>
-                            </div>
-                          )}
-
-                          {form.kind === 'setConditionPattern' && (
-                            <div className="space-y-2">
-                              <div className="grid grid-cols-3 gap-2">
-                                <div className="space-y-1">
-                                  <Label
-                                    className="text-xs"
-                                    htmlFor="bid-field-27"
-                                  >
-                                    Days on (min)
-                                  </Label>
-                                  <Input
-                                    id="bid-field-27"
-                                    type="number"
-                                    min="1"
-                                    value={form.patternDaysOnMin}
-                                    onChange={e =>
-                                      setForm(p => ({
-                                        ...p,
-                                        patternDaysOnMin: e.target.value,
-                                      }))
-                                    }
-                                  />
-                                </div>
-                                <div className="space-y-1">
-                                  <Label
-                                    className="text-xs"
-                                    htmlFor="bid-field-28"
-                                  >
-                                    Days on (max)
-                                  </Label>
-                                  <Input
-                                    id="bid-field-28"
-                                    type="number"
-                                    min="1"
-                                    value={form.patternDaysOnMax}
-                                    onChange={e =>
-                                      setForm(p => ({
-                                        ...p,
-                                        patternDaysOnMax: e.target.value,
-                                      }))
-                                    }
-                                  />
-                                </div>
-                                <div className="space-y-1">
-                                  <Label
-                                    className="text-xs"
-                                    htmlFor="bid-field-29"
-                                  >
-                                    Days off (min)
-                                  </Label>
-                                  <Input
-                                    id="bid-field-29"
-                                    type="number"
-                                    min="1"
-                                    value={form.patternDaysOffMin}
-                                    onChange={e =>
-                                      setForm(p => ({
-                                        ...p,
-                                        patternDaysOffMin: e.target.value,
-                                      }))
-                                    }
-                                  />
-                                </div>
-                              </div>
-                              <p className="text-xs text-muted-foreground">
-                                Shapes the whole line: work stretches of min–max
-                                days separated by at least the given days off.
-                                Exported exactly; not yet scored by Simulate.
-                              </p>
-                              <div className="flex items-center gap-2">
-                                <Switch
-                                  aria-label="Else Start Next"
-                                  checked={form.elseStartNext}
-                                  onCheckedChange={checked =>
-                                    setForm(p => ({
-                                      ...p,
-                                      elseStartNext: checked,
-                                    }))
-                                  }
-                                />
-                                <Label className="text-xs">
-                                  Else Start Next
-                                </Label>
-                              </div>
-                            </div>
-                          )}
-
+                          {preferenceFields}
                           <div className="flex gap-2">
                             <Button
                               size="sm"
@@ -2052,6 +2168,7 @@ export function BidBuilder({
                           variant="outline"
                           size="sm"
                           onClick={() => {
+                            setEditing(null);
                             setAddingToGroup(groupIndex);
                             setForm({ ...EMPTY_FORM });
                           }}
