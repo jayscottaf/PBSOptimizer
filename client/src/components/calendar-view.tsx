@@ -1,3 +1,4 @@
+import { greenSlipGap, splitPlan } from './calendar-plan';
 import { calendarOrigin, lineItemTimes, lineItemTitle } from '@/lib/line-calendar';
 import { parseAircraftCode } from '@shared/aircraft';
 import { decimalHoursToMinutes, formatDuration } from '@shared/durations';
@@ -162,70 +163,10 @@ export function CalendarView({
   const latestBidPackage = selectedMonth === currentDate.getMonth() + 1 &&
     selectedYear === currentDate.getFullYear() ? selectedPackage : null;
 
-  // Calculate user's ALV based on profile and bid package ALV table
-  const userALV = React.useMemo(() => {
-    const defaultALV = 85; // Only used if no bid package or profile
-
-    if (!latestBidPackage) {
-      console.warn('No bid package available for ALV calculation');
-      return defaultALV;
-    }
-
-    // Try to match user's profile to ALV table FIRST (most specific)
-    if (latestBidPackage.alvTable && Array.isArray(latestBidPackage.alvTable)) {
-      const { base, aircraft, position } = userProfile;
-
-      if (base && aircraft && position) {
-        console.log(`Looking for ALV match: base=${base}, aircraft=${aircraft}, position=${position}`);
-        console.log('Available ALV table:', latestBidPackage.alvTable);
-
-        // Normalize inputs for matching
-        const normalizedBase = base.replace(/[^a-z]/gi, '').toUpperCase();
-        const normalizedAircraft = aircraft.replace(/[^a-z0-9]/gi, '').toUpperCase();
-        const normalizedPosition = position.toUpperCase();
-
-        // Try to find match with flexible aircraft matching and exact position match
-        const match = latestBidPackage.alvTable.find((entry: any) => {
-          const entryAircraft = String(entry.aircraft || '').replace(/[^a-z0-9]/gi, '').toUpperCase();
-          const entryBase = String(entry.base || '').toUpperCase();
-          const entryPosition = String(entry.position || '').toUpperCase();
-
-          // Base must match exactly
-          const baseMatches = entryBase === normalizedBase || entryBase.includes(normalizedBase);
-
-          // Aircraft can match in various ways (220, A220, etc.)
-          const aircraftMatches =
-            entryAircraft === normalizedAircraft ||
-            entryAircraft.includes(normalizedAircraft) ||
-            normalizedAircraft.includes(entryAircraft);
-
-          // Position must match exactly
-          const positionMatches = entryPosition === normalizedPosition;
-
-          return baseMatches && aircraftMatches && positionMatches;
-        });
-
-        if (match && match.alvHours) {
-          console.log(`✅ Matched ALV for ${base} ${aircraft} ${position}: ${match.alvHours}h from table entry:`, match);
-          return match.alvHours;
-        }
-        // Note: No match found, will try default ALV or fallback
-      }
-      // Note: Profile not fully loaded yet, will use default or fallback
-    }
-
-    // If no table match, check for default ALV
-    if (latestBidPackage.alvHours) {
-      const alvFromPackage = parseFloat(latestBidPackage.alvHours as string);
-      if (!isNaN(alvFromPackage) && alvFromPackage > 0) {
-        console.log(`Using default ALV from bid package: ${alvFromPackage}h`);
-        return alvFromPackage;
-      }
-    }
-
-    // Last resort fallback (only during initial load before bid package data is available)
-    return defaultALV;
-  }, [latestBidPackage, userProfile]);
+  const categoryAlv = findBidCategoryParameters(latestBidPackage?.alvTable,
+    userProfile.base, userProfile.aircraft, userProfile.position)?.alvHours;
+  const userALV = Number(categoryAlv ?? latestBidPackage?.alvHours);
+  const hasAlv = Number.isFinite(userALV) && userALV > 5;
 
   const [openPairingId, setOpenPairingId] = useState<number | null>(null);
   const queryClient = useQueryClient();
@@ -337,7 +278,24 @@ export function CalendarView({
       creditHours: item.creditHours?.toString(), createdAt: saved?.createdAt,
     };
   }) ?? [];
-  const events = filtered ? awarded : allEvents;
+  const planKey = 'pbs:excluded:' + userId + ':' + format(viewStart, 'yyyy-MM-dd') + ':' + format(viewEnd, 'yyyy-MM-dd');
+  const [plans, setPlans] = useState<Record<string, number[]>>({});
+  const excluded = React.useMemo<number[]>(() => {
+    if (plans[planKey]) return plans[planKey];
+    try {
+      const saved = JSON.parse(localStorage.getItem(planKey) ?? '[]');
+      return Array.isArray(saved) ? saved.filter(Number.isInteger) : [];
+    } catch { return []; }
+  }, [plans, planKey]);
+  const updatePlan = (ids: number[]) => {
+    setPlans(prev => ({ ...prev, [planKey]: ids }));
+    try { localStorage.setItem(planKey, JSON.stringify(ids)); }
+    catch { toast({ title: 'Plan changes will last only for this session' }); }
+  };
+  const { included, parked } = splitPlan(allEvents, excluded);
+  const planTrips = allEvents.filter(event => (event.pairing || event.kind === 'pairing') &&
+    startOfDay(new Date(event.startDate)) <= viewEnd && new Date(event.endDate) >= viewStart);
+  const events = filtered ? awarded : included;
 
   // Fetch bid package stats for the active bid package
   const { data: bidPackageStats } = useQuery({
@@ -511,7 +469,8 @@ export function CalendarView({
       return findBidCategoryParameters(pkg?.alvTable, userProfile.base,
         userProfile.aircraft, userProfile.position)?.carryOutCreditAllocations ?? [];
     });
-  const proposed = summarize(allEvents);
+  const proposed = summarize(included);
+  const gap = greenSlipGap(userALV, proposed.totalCreditHours, proposed.partialCredit || isLoading);
   const summary = filtered ? summarize(awarded) : proposed;
   const { entries, pairings, totalBlockHours, bidPeriodDays } = summary;
   const totalDaysOff = filtered ? line.daysOff ?? summary.totalDaysOff : summary.totalDaysOff;
@@ -551,7 +510,7 @@ export function CalendarView({
     <div className="space-y-4">
       {/* Teaching empty state — a blank grid gives new users no clue that
           the calendar fills from "Add to calendar" on pairings. */}
-      {!isLoading && !filtered && entries === 0 && (
+      {!isLoading && !filtered && !parked.length && entries === 0 && (
         <Card>
           <CardContent className="flex items-start gap-3 p-4 text-sm">
             <CalendarPlus className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
@@ -630,8 +589,8 @@ export function CalendarView({
           </div>
           <div className="text-xs text-muted-foreground">
             {line ? 'Wide Report #' + line.seniority + (filtered
-              ? ' · Original award, read only' : ' · Proposed counts all saved entries. Dashed trips are outside the award.')
-              : 'No matching Wide Report loaded. Proposed counts all saved entries.'}
+              ? ' · Original award, read only' : ' · Proposed counts included entries. Dashed trips are outside the award.')
+              : 'No matching Wide Report loaded. Proposed counts included entries.'}
           </div>
         </div>
         <div role="group" aria-label="Calendar and totals" className="flex gap-1">
@@ -639,6 +598,48 @@ export function CalendarView({
           <Button size="sm" variant={!filtered ? 'default' : 'outline'} aria-pressed={!filtered} onClick={() => setReportOnly(false)}>Proposed</Button>
         </div>
       </div>
+      {!filtered && (
+        <section className="rounded-lg border bg-card p-3 text-sm space-y-2">
+          <div className="flex flex-wrap justify-between gap-2 font-semibold tabular-nums" aria-live="polite">
+            <span>Green slip trigger {gap && formatDuration(gap.trigger, ':')}</span>
+            <span className="text-primary">
+              {!gap ? 'ALV unavailable' : gap.remaining === null
+                ? (isLoading ? 'Loading credit…' : 'Incomplete credit · gap unknown')
+                : gap.remaining > 0 ? formatDuration(gap.remaining, ':') + ' more credit needed'
+                : gap.remaining === 0 ? 'At trigger' : formatDuration(-gap.remaining, ':') + ' above trigger'}
+            </span>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Regular line estimate · {hasAlv && (categoryAlv ? 'Category' : 'Package') + ' ALV ' + clockHours(userALV) + ' · '}
+            ALV minus 5:00, capped at 72:00. Includes entered vacation and training credit. No bank draw assumed.
+          </p>
+          {planTrips.length > 0 && (
+            <details className="border-t pt-2">
+              <summary className="cursor-pointer font-medium">Try a drop · {parked.length} excluded</summary>
+              <p className="my-2 text-xs text-muted-foreground">
+                Changes only this proposed calendar on this device. Excluding a trip removes its credit. Add any replacement credit separately.
+              </p>
+              {planTrips.map(event => {
+                const off = excluded.includes(event.id);
+                const trip = summarize([event]);
+                return (
+                  <div key={event.id} className="flex items-center justify-between gap-2 border-t py-2 tabular-nums">
+                    <span className={off ? 'text-muted-foreground' : ''}>
+                      {event.pairing?.pairingNumber ?? event.title} · {format(new Date(event.startDate), 'MMM d')}
+                      {!isSameDay(new Date(event.startDate), new Date(event.endDate)) && ' – ' + format(new Date(event.endDate), 'MMM d')}
+                      {' · '}{trip.partialCredit ? 'Split unknown' : clockHours(trip.totalCreditHours)}
+                    </span>
+                    <Button size="sm" variant={off ? 'default' : 'outline'}
+                      onClick={() => updatePlan(off ? excluded.filter(id => id !== event.id) : [...excluded, event.id])}>
+                      {off ? 'Restore' : 'Exclude'}
+                    </Button>
+                  </div>
+                );
+              })}
+            </details>
+          )}
+        </section>
+      )}
       {isLoading ? (
         <div className="flex justify-center p-8">
           <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600" />
@@ -892,7 +893,7 @@ export function CalendarView({
           <CardHeader>
             <div className="flex items-center justify-between">
               <CardTitle className="text-xl font-semibold text-foreground">
-                {filtered ? 'Awarded · Wide Report' : 'Proposed · All saved entries'}
+                {filtered ? 'Awarded · Wide Report' : 'Proposed · Included entries'}
               </CardTitle>
               <span className="text-sm text-muted-foreground">
                 {format(viewStart, 'MMM d, yyyy')} – {format(viewEnd, 'MMM d, yyyy')}
@@ -937,14 +938,14 @@ export function CalendarView({
                     </div>
                     <div>
                       <div className="text-sm text-muted-foreground">{partialCredit ? 'Credit subtotal' : 'Credit Hours'}</div>
-                      {latestBidPackage && !partialCredit && <div className="text-xs text-muted-foreground">ALV: {userALV.toFixed(0)}h</div>}
+                      {hasAlv && !partialCredit && <div className="text-xs text-muted-foreground">ALV: {clockHours(userALV)}</div>}
                     </div>
                   </div>
                   <div className="text-right">
                     <div className="text-2xl font-bold text-foreground">
                       {formatDuration(decimalHoursToMinutes(totalCreditHours), ':')}
                     </div>
-                    {latestBidPackage && !partialCredit && <div className={`text-xs px-2 py-1 rounded-full ${
+                    {hasAlv && !partialCredit && <div className={`text-xs px-2 py-1 rounded-full ${
                       totalCreditHours >= userALV
                         ? 'text-green-600 bg-green-100'
                         : 'text-orange-600 bg-orange-100'
@@ -953,10 +954,10 @@ export function CalendarView({
                     </div>}
                   </div>
                 </div>
-                {latestBidPackage && !partialCredit && <div className="space-y-1">
+                {hasAlv && !partialCredit && <div className="space-y-1">
                   <div className="flex justify-between text-xs text-muted-foreground">
                     <span>Progress</span>
-                    <span>{totalCreditHours.toFixed(1)}/{userALV.toFixed(0)}</span>
+                    <span>{clockHours(totalCreditHours)} / {clockHours(userALV)}</span>
                   </div>
                   <div className="w-full bg-muted rounded-full h-2">
                     <div
