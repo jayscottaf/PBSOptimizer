@@ -1,3 +1,6 @@
+import { calendarSummary } from './calendar-summary';
+import { findBidCategoryParameters } from '@shared/bid-package-parameters';
+import { monthIndex } from '@shared/months';
 import React, { useState } from 'react';
 import {
   format,
@@ -48,6 +51,7 @@ type CalendarEvent = {
   notes?: string;
   pairing: {
     id: number;
+    bidPackageId?: number;
     pairingNumber: string;
     route: string;
     creditHours: string;
@@ -58,6 +62,8 @@ type CalendarEvent = {
     layovers?: Array<{ city?: string; hotel?: string; duration?: string }> | null;
     flightSegments?: Array<{
       date?: string; // day letter A/B/C/D...
+      blockTime?: string;
+      isDeadhead?: boolean;
       flightNumber?: string;
       departure?: string;
       departureTime?: string;
@@ -72,14 +78,6 @@ const entryCredit = (event: CalendarEvent) =>
   parseFloat(
     String(event.pairing ? event.pairing.creditHours : (event.creditHours ?? 0))
   ) || 0;
-
-/** Calendar days an entry occupies (trips use their pairing length). */
-const entryDays = (event: CalendarEvent) =>
-  event.pairing?.pairingDays ??
-  differenceInDays(
-    startOfDay(new Date(event.endDate)),
-    startOfDay(new Date(event.startDate))
-  ) + 1;
 
 const RATIO_BAND_LABEL: Record<Band, string> = {
   high: 'Best quarter',
@@ -135,11 +133,12 @@ export function CalendarView({
     staleTime: 15 * 60 * 1000,
   });
 
-  const latestBidPackage = React.useMemo(() => {
+  const selectedPackage = React.useMemo(() => {
     if (!bidPackages || bidPackages.length === 0) {
       return null;
     }
     const packagesArray = (bidPackages as any[]).slice();
+    if (bidPackageId) return packagesArray.find(pkg => pkg.id === bidPackageId);
     packagesArray.sort(
       (a, b) =>
         new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime()
@@ -148,7 +147,16 @@ export function CalendarView({
       (pkg: any) => pkg.status === 'completed'
     );
     return mostRecentCompleted || packagesArray[0];
-  }, [bidPackages]);
+  }, [bidPackages, bidPackageId]);
+
+  const [currentDate, setCurrentDate] = useState(() => new Date());
+  const selectedMonth = monthIndex(selectedPackage?.month);
+  const selectedYear = Number(selectedPackage?.year);
+  React.useEffect(() => {
+    if (selectedMonth && selectedYear) setCurrentDate(new Date(selectedYear, selectedMonth - 1, 1));
+  }, [selectedMonth, selectedYear]);
+  const latestBidPackage = selectedMonth === currentDate.getMonth() + 1 &&
+    selectedYear === currentDate.getFullYear() ? selectedPackage : null;
 
   // Calculate user's ALV based on profile and bid package ALV table
   const userALV = React.useMemo(() => {
@@ -215,46 +223,8 @@ export function CalendarView({
     return defaultALV;
   }, [latestBidPackage, userProfile]);
 
-  // Initialize to current date, will be updated when bid package loads
-  const [currentDate, setCurrentDate] = useState(() => new Date());
   const [openPairingId, setOpenPairingId] = useState<number | null>(null);
   const queryClient = useQueryClient();
-
-  // Update calendar month when bid package data loads
-  React.useEffect(() => {
-    if (latestBidPackage?.month && latestBidPackage?.year) {
-      const monthMap: { [key: string]: number } = {
-        JAN: 0, JANUARY: 0,
-        FEB: 1, FEBRUARY: 1,
-        MAR: 2, MARCH: 2,
-        APR: 3, APRIL: 3,
-        MAY: 4,
-        JUN: 5, JUNE: 5,
-        JUL: 6, JULY: 6,
-        AUG: 7, AUGUST: 7,
-        SEP: 8, SEPTEMBER: 8,
-        OCT: 9, OCTOBER: 9,
-        NOV: 10, NOVEMBER: 10,
-        DEC: 11, DECEMBER: 11,
-      };
-
-      const monthKey = latestBidPackage.month.toUpperCase();
-      const monthIndex = monthMap[monthKey] ?? new Date().getMonth();
-      const targetDate = new Date(latestBidPackage.year, monthIndex, 1);
-
-      console.log('Setting calendar to bid package month:', {
-        month: latestBidPackage.month,
-        year: latestBidPackage.year,
-        monthIndex,
-        targetDate: targetDate.toISOString()
-      });
-
-      // Only update if we're not already on the correct month
-      if (currentDate.getMonth() !== monthIndex || currentDate.getFullYear() !== latestBidPackage.year) {
-        setCurrentDate(targetDate);
-      }
-    }
-  }, [latestBidPackage?.month, latestBidPackage?.year]);
 
   const monthStart = startOfMonth(currentDate);
   const monthEnd = endOfMonth(currentDate);
@@ -309,6 +279,7 @@ export function CalendarView({
       userId,
       currentDate.getMonth() + 1,
       currentDate.getFullYear(),
+      calendarStart.getTime(), calendarEnd.getTime(),
     ],
     queryFn: async () => {
       // Get events for a wider range to ensure we catch all carryover pairings
@@ -501,41 +472,19 @@ export function CalendarView({
     );
   };
 
-  // Calculate stats
-  const totalCreditHours = events.reduce(
-    (sum, event) => sum + entryCredit(event),
-    0
-  );
-
-  const totalBlockHours = events.reduce((sum, event) => {
-    return (
-      sum + (parseFloat(event.pairing?.blockHours?.toString() || '0') || 0)
-    );
-  }, 0);
-
-  // Calculate total working days and days off
-  // Training and reserve are duty days too; vacation is time off.
-  const totalWorkingDays = events.reduce(
-    (sum, event) => (event.kind === 'vacation' ? sum : sum + entryDays(event)),
-    0
-  );
-
-  // Calculate days off against the actual bid period length, not the
-  // calendar month — Delta bid periods routinely span month boundaries
-  // (e.g. "May 2" to "June 1"), so using the calendar month's day count
-  // under/over-counted days off for most packages.
-  const bidPeriodDays =
-    Math.round(
-      (startOfDay(viewEnd).getTime() - startOfDay(viewStart).getTime()) /
-        (24 * 60 * 60 * 1000)
-    ) + 1;
-  const totalDaysOff = bidPeriodDays - totalWorkingDays;
-
-  const ratio = totalBlockHours > 0 ? totalCreditHours / totalBlockHours : 0;
+  const { entries, pairings, totalCreditHours, totalBlockHours, totalWorkingDays,
+    totalDaysOff, bidPeriodDays, partialCredit, partialBlock } =
+    calendarSummary(events, viewStart, viewEnd, id => {
+      const pkg = id ? bidPackages.find((p: any) => p.id === id) : latestBidPackage;
+      return findBidCategoryParameters(pkg?.alvTable, userProfile.base,
+        userProfile.aircraft, userProfile.position)?.carryOutCreditAllocations ?? [];
+    });
+  const ratio = !partialCredit && !partialBlock && totalBlockHours > 0
+    ? totalCreditHours / totalBlockHours : 0;
 
   // Use actual bid package statistics for efficiency scoring
   const hasStats =
-    !!bidPackageStats && (bidPackageStats.totalPairings || 0) > 0;
+    !!latestBidPackage && ratio > 0 && !!bidPackageStats && (bidPackageStats.totalPairings || 0) > 0;
   const minRatio = hasStats ? bidPackageStats.creditBlockRatios.min : undefined;
   const maxRatio = hasStats ? bidPackageStats.creditBlockRatios.max : undefined;
   const avgRatio = hasStats
@@ -545,7 +494,7 @@ export function CalendarView({
   // Rate the line's C/B the same way the trip table colours trips: the
   // package's best quarter, bottom quarter or middle (not fixed cutoffs,
   // which don't fit every base, fleet and month).
-  const ratioBand = ratio > 0 ? bandOf(ratio, creditBlockBands) : null;
+  const ratioBand = latestBidPackage && ratio > 0 ? bandOf(ratio, creditBlockBands) : null;
   const ratioLabel = ratioBand ? RATIO_BAND_LABEL[ratioBand] : 'Not rated';
   const ratioDotColor = ratioBand
     ? RATIO_BAND_DOT[ratioBand]
@@ -561,7 +510,7 @@ export function CalendarView({
     <div className="space-y-4">
       {/* Teaching empty state — a blank grid gives new users no clue that
           the calendar fills from "Add to calendar" on pairings. */}
-      {!isLoading && events.length === 0 && (
+      {!isLoading && entries === 0 && (
         <Card>
           <CardContent className="flex items-start gap-3 p-4 text-sm">
             <CalendarPlus className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
@@ -864,7 +813,7 @@ export function CalendarView({
         </div>
       )}
 
-      {events.length > 0 && (
+      {entries > 0 && (
         <Card className="mt-6">
           <CardHeader>
             <div className="flex items-center justify-between">
@@ -872,11 +821,16 @@ export function CalendarView({
                 Monthly Overview
               </CardTitle>
               <span className="text-sm text-muted-foreground">
-                {format(currentDate, 'MMMM yyyy')} performance metrics
+                {format(viewStart, 'MMM d, yyyy')} – {format(viewEnd, 'MMM d, yyyy')}
               </span>
             </div>
           </CardHeader>
           <CardContent className="p-6">
+            {(partialCredit || partialBlock) && (
+              <p className="mb-4 text-sm text-muted-foreground">
+                {partialCredit && partialBlock ? 'Credit and block subtotals exclude' : partialCredit ? 'Credit subtotal excludes' : 'Block subtotal excludes'} trips or activities without a verified split across periods.
+              </p>
+            )}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-6">
               {/* Total Pairings */}
               <div className="space-y-3">
@@ -889,12 +843,12 @@ export function CalendarView({
                       <div className="text-sm text-muted-foreground">
                         Total Pairings
                       </div>
-                      <div className="text-xs text-muted-foreground">This month</div>
+                      <div className="text-xs text-muted-foreground">In period</div>
                     </div>
                   </div>
                   <div className="text-right">
                     <div className="text-2xl font-bold text-foreground">
-                      {events.filter(event => event.pairing || event.kind === 'pairing').length}
+                      {pairings}
                     </div>
                   </div>
                 </div>
@@ -908,24 +862,24 @@ export function CalendarView({
                       ⏱️
                     </div>
                     <div>
-                      <div className="text-sm text-muted-foreground">Credit Hours</div>
-                      <div className="text-xs text-muted-foreground">ALV: {userALV.toFixed(0)}h</div>
+                      <div className="text-sm text-muted-foreground">{partialCredit ? 'Credit subtotal' : 'Credit Hours'}</div>
+                      {latestBidPackage && !partialCredit && <div className="text-xs text-muted-foreground">ALV: {userALV.toFixed(0)}h</div>}
                     </div>
                   </div>
                   <div className="text-right">
                     <div className="text-2xl font-bold text-foreground">
                       {totalCreditHours.toFixed(2)}
                     </div>
-                    <div className={`text-xs px-2 py-1 rounded-full ${
+                    {latestBidPackage && !partialCredit && <div className={`text-xs px-2 py-1 rounded-full ${
                       totalCreditHours >= userALV
                         ? 'text-green-600 bg-green-100'
                         : 'text-orange-600 bg-orange-100'
                     }`}>
                       {totalCreditHours >= userALV ? '+' : ''}{(totalCreditHours - userALV).toFixed(1)}h
-                    </div>
+                    </div>}
                   </div>
                 </div>
-                <div className="space-y-1">
+                {latestBidPackage && !partialCredit && <div className="space-y-1">
                   <div className="flex justify-between text-xs text-muted-foreground">
                     <span>Progress</span>
                     <span>{totalCreditHours.toFixed(1)}/{userALV.toFixed(0)}</span>
@@ -938,7 +892,7 @@ export function CalendarView({
                       }}
                     ></div>
                   </div>
-                </div>
+                </div>}
               </div>
 
               {/* Block Hours */}
@@ -949,7 +903,7 @@ export function CalendarView({
                       🛫
                     </div>
                     <div>
-                      <div className="text-sm text-muted-foreground">Block Hours</div>
+                      <div className="text-sm text-muted-foreground">{partialBlock ? 'Block subtotal' : 'Block Hours'}</div>
                       <div className="text-xs text-muted-foreground">Flight time</div>
                     </div>
                   </div>
@@ -957,20 +911,6 @@ export function CalendarView({
                     <div className="text-2xl font-bold text-foreground">
                       {totalBlockHours.toFixed(2)}
                     </div>
-                  </div>
-                </div>
-                <div className="space-y-1">
-                  <div className="flex justify-between text-xs text-muted-foreground">
-                    <span>Progress</span>
-                    <span>{totalBlockHours.toFixed(1)}/{userALV.toFixed(0)}</span>
-                  </div>
-                  <div className="w-full bg-muted rounded-full h-2">
-                    <div
-                      className="bg-orange-500 h-2 rounded-full transition-all duration-300"
-                      style={{
-                        width: `${Math.min((totalBlockHours / userALV) * 100, 100)}%`,
-                      }}
-                    ></div>
                   </div>
                 </div>
               </div>
@@ -1068,7 +1008,7 @@ export function CalendarView({
                   </div>
                   <div className="text-right">
                     <div className="text-2xl font-bold text-foreground">
-                      {ratio.toFixed(2)}
+                      {ratio ? ratio.toFixed(2) : '—'}
                     </div>
                     <div className="flex items-center gap-1 justify-end">
                       <div className={`w-2 h-2 ${ratioDotColor} rounded-full`}></div>
@@ -1079,7 +1019,7 @@ export function CalendarView({
               </div>
             </div>
 
-            {/* Efficiency Score */}
+            {hasStats && maxRatio > minRatio && (
             <div className="mt-6 p-4 bg-gradient-to-r from-blue-50 to-indigo-50 dark:from-blue-900/20 dark:to-indigo-900/20 rounded-lg border border-blue-100 dark:border-blue-800">
               <div className="flex items-center justify-between mb-3">
                 <div className="flex items-center gap-3">
@@ -1088,10 +1028,10 @@ export function CalendarView({
                   </div>
                   <div>
                     <div className="text-sm font-medium text-foreground">
-                      Efficiency Score
+                      Position in credit/block range
                     </div>
                     <div className="text-xs text-muted-foreground">
-                      Compared to all {bidPackageStats?.totalPairings || 0}{' '}
+                      From lowest to highest across {bidPackageStats?.totalPairings || 0}{' '}
                       pairings in bid package
                     </div>
                   </div>
@@ -1149,7 +1089,7 @@ export function CalendarView({
                   </div>
                 </div>
               )}
-            </div>
+            </div>)}
           </CardContent>
         </Card>
       )}
