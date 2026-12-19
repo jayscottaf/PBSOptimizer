@@ -988,6 +988,8 @@ export async function registerRoutes(app: Express) {
       monthNumber,
       category: `${category.base} ${category.aircraft}${category.position}`,
       seniority,
+      totalCreditHours: Number(line.totalCreditHours),
+      daysOff: line.daysOff,
       bidPackageFound: Boolean(bidPackage),
       items: buildLineCalendarItems(events, resolvePairingId),
     };

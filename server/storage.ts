@@ -3076,7 +3076,7 @@ export class DatabaseStorage implements IStorage {
         .set({
           startDate: data.startDate,
           endDate: data.endDate,
-          notes: data.notes,
+          notes: data.notes?.startsWith('[pbs:') ? sameDeparture.notes : data.notes,
         })
         .where(eq(userCalendarEvents.id, sameDeparture.id))
         .returning();
@@ -3139,7 +3139,7 @@ export class DatabaseStorage implements IStorage {
         entry.creditHours === null || entry.creditHours === undefined
           ? null
           : entry.creditHours.toFixed(2),
-      notes: entry.notes ?? null,
+      notes: entry.notes ?? '[pbs:manual]',
     };
     const sameEntry = findSameDeparture(
       await db
@@ -3158,7 +3158,7 @@ export class DatabaseStorage implements IStorage {
     if (sameEntry) {
       const [updated] = await db
         .update(userCalendarEvents)
-        .set(values)
+        .set({ ...values, notes: values.notes.startsWith('[pbs:') ? sameEntry.notes : values.notes })
         .where(eq(userCalendarEvents.id, sameEntry.id))
         .returning();
       return updated;

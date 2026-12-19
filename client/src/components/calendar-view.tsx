@@ -1,3 +1,6 @@
+import { calendarOrigin, lineItemTimes, lineItemTitle } from '@/lib/line-calendar';
+import { parseAircraftCode } from '@shared/aircraft';
+import { decimalHoursToMinutes, formatDuration } from '@shared/durations';
 import { calendarSummary } from './calendar-summary';
 import { findBidCategoryParameters } from '@shared/bid-package-parameters';
 import { monthIndex } from '@shared/months';
@@ -49,6 +52,7 @@ type CalendarEvent = {
   startDate: string;
   endDate: string;
   notes?: string;
+  createdAt?: string;
   pairing: {
     id: number;
     bidPackageId?: number;
@@ -273,7 +277,7 @@ export function CalendarView({
   };
 
   // Fetch calendar events for current month - using a wider range to catch carryover pairings
-  const { data: events = [], isLoading } = useQuery<CalendarEvent[]>({
+  const { data: allEvents = [], isLoading } = useQuery<CalendarEvent[]>({
     queryKey: [
       'calendar',
       userId,
@@ -305,6 +309,35 @@ export function CalendarView({
     staleTime: 0, // Always fetch fresh data
     refetchOnMount: true,
   });
+
+  const [reportOnly, setReportOnly] = useState(false);
+  const seniority = Number(localStorage.getItem('seniorityNumber'));
+  const {baseType: aircraft, position: seat} = parseAircraftCode(userProfile.aircraft ?? '');
+  const category = {
+    base: userProfile.base ?? '', aircraft, position: userProfile.position || seat || '',
+    seniority, month: format(currentDate, 'MMM').toUpperCase(), year: currentDate.getFullYear(),
+  };
+  const {data: line} = useQuery({
+    queryKey: ['wide-calendar-line', userId, category],
+    queryFn: () => api.getWideLine(category),
+    enabled: !!(category.base && aircraft && category.position && seniority),
+    retry: false,
+  });
+  const origins = new Map(allEvents.map(event => [event.id, calendarOrigin(event, line)]));
+  const filtered = reportOnly && !!line;
+  // Reconstruct the original award even if an entry was removed from the plan.
+  const awarded: CalendarEvent[] = line?.items.map((item, index) => {
+    const { start, end } = lineItemTimes(item, line);
+    const saved = allEvents.find(event =>
+      calendarOrigin(event, { ...line, items: [item] }).inReport);
+    return {
+      id: -(index + 1), userId, kind: item.kind, title: lineItemTitle(item),
+      pairingId: item.pairingId, pairing: saved?.pairing ?? null,
+      startDate: start.toISOString(), endDate: end.toISOString(),
+      creditHours: item.creditHours?.toString(), createdAt: saved?.createdAt,
+    };
+  }) ?? [];
+  const events = filtered ? awarded : allEvents;
 
   // Fetch bid package stats for the active bid package
   const { data: bidPackageStats } = useQuery({
@@ -472,13 +505,21 @@ export function CalendarView({
     );
   };
 
-  const { entries, pairings, totalCreditHours, totalBlockHours, totalWorkingDays,
-    totalDaysOff, bidPeriodDays, partialCredit, partialBlock } =
-    calendarSummary(events, viewStart, viewEnd, id => {
+  const summarize = (items: CalendarEvent[]) =>
+    calendarSummary(items, viewStart, viewEnd, id => {
       const pkg = id ? bidPackages.find((p: any) => p.id === id) : latestBidPackage;
       return findBidCategoryParameters(pkg?.alvTable, userProfile.base,
         userProfile.aircraft, userProfile.position)?.carryOutCreditAllocations ?? [];
     });
+  const proposed = summarize(allEvents);
+  const summary = filtered ? summarize(awarded) : proposed;
+  const { entries, pairings, totalBlockHours, bidPeriodDays } = summary;
+  const totalDaysOff = filtered ? line.daysOff ?? summary.totalDaysOff : summary.totalDaysOff;
+  const totalWorkingDays = bidPeriodDays - totalDaysOff;
+  const totalCreditHours = filtered ? line.totalCreditHours ?? summary.totalCreditHours : summary.totalCreditHours;
+  const partialCredit = filtered && typeof line.totalCreditHours === 'number' ? false : summary.partialCredit;
+  const partialBlock = summary.partialBlock || events.some(e => e.kind === 'pairing' && !e.pairing);
+  const clockHours = (hours: number) => formatDuration(decimalHoursToMinutes(hours), ':');
   const ratio = !partialCredit && !partialBlock && totalBlockHours > 0
     ? totalCreditHours / totalBlockHours : 0;
 
@@ -510,7 +551,7 @@ export function CalendarView({
     <div className="space-y-4">
       {/* Teaching empty state — a blank grid gives new users no clue that
           the calendar fills from "Add to calendar" on pairings. */}
-      {!isLoading && entries === 0 && (
+      {!isLoading && !filtered && entries === 0 && (
         <Card>
           <CardContent className="flex items-start gap-3 p-4 text-sm">
             <CalendarPlus className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
@@ -556,14 +597,14 @@ export function CalendarView({
             <ChevronRight className="h-4 w-4" />
           </Button>
         </div>
-        <AddCalendarEventDialog
+        {!filtered && <AddCalendarEventDialog
           userId={userId}
           defaultDate={currentDate}
           onAdded={() => {
             queryClient.invalidateQueries({ queryKey: ['calendar'] });
             queryClient.invalidateQueries({ queryKey: ['calendarEvents'] });
           }}
-        />
+        />}
         {crewRestViolations.length > 0 && (
           <div className="flex items-center gap-2 text-red-600 bg-red-50 px-3 py-2 rounded">
             <AlertTriangle className="h-4 w-4" />
@@ -574,6 +615,30 @@ export function CalendarView({
         )}
       </div>
 
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card p-3 text-sm">
+        <div>
+          <div className="flex flex-wrap gap-x-5 font-semibold tabular-nums">
+            <span>{typeof line?.totalCreditHours === 'number'
+              ? 'Awarded ' + clockHours(line.totalCreditHours) : 'Awarded —'}</span>
+            <span>Proposed {proposed.partialCredit ? 'subtotal ' : ''}{isLoading ? '…' : clockHours(proposed.totalCreditHours)}</span>
+            {typeof line?.totalCreditHours === 'number' && !proposed.partialCredit && !isLoading && (
+              <span className="text-muted-foreground">
+                {proposed.totalCreditHours >= line.totalCreditHours ? '+' : '−'}
+                {clockHours(Math.abs(proposed.totalCreditHours - line.totalCreditHours))} credit
+              </span>
+            )}
+          </div>
+          <div className="text-xs text-muted-foreground">
+            {line ? 'Wide Report #' + line.seniority + (filtered
+              ? ' · Original award, read only' : ' · Proposed counts all saved entries. Dashed trips are outside the award.')
+              : 'No matching Wide Report loaded. Proposed counts all saved entries.'}
+          </div>
+        </div>
+        <div role="group" aria-label="Calendar and totals" className="flex gap-1">
+          <Button size="sm" variant={filtered ? 'default' : 'outline'} aria-pressed={filtered} disabled={!line} onClick={() => setReportOnly(true)}>Awarded</Button>
+          <Button size="sm" variant={!filtered ? 'default' : 'outline'} aria-pressed={!filtered} onClick={() => setReportOnly(false)}>Proposed</Button>
+        </div>
+      </div>
       {isLoading ? (
         <div className="flex justify-center p-8">
           <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600" />
@@ -719,6 +784,10 @@ export function CalendarView({
                         ? event.pairing.pairingNumber
                         : event.title || CALENDAR_KIND_LABELS[kind];
 
+                      const source = filtered ? {inReport:true, label:'Wide Report', origin:null} : origins.get(event.id)!;
+                      const extra = !source.inReport && (line || source.origin === 'Manual');
+                      const added = event.createdAt ? format(new Date(event.createdAt), 'MMM d, yyyy h:mm a') : '';
+                      const detail = [label, source.label, line && (source.inReport ? 'On report' : 'Off report'), added && 'Added ' + added].filter(Boolean).join(' · ');
                       const dayLabels = Array.from({ length: span }, (_, i) => {
                         const tripDayIdx = dayOffset + i;
                         const fromSegments = dayEndpoints[tripDayIdx];
@@ -734,18 +803,22 @@ export function CalendarView({
                       return (
                         <div
                           key={event.id}
+                          title={detail}
+                          aria-label={detail}
                           className={`absolute pointer-events-auto group ${
                             event.pairingId ? 'cursor-pointer' : ''
                           } ${
                             isViolation
                               ? 'bg-red-500'
-                              : CALENDAR_KIND_STYLES[kind].bar
+                              : extra ? 'bg-slate-700' : CALENDAR_KIND_STYLES[kind].bar
                           }`}
                           style={{
                             left: `${leftOffset}%`,
                             width: `${width}%`,
                             top: `${topOffset}px`,
                             height: '24px',
+                            outline: extra ? '2px dashed #fbbf24' : undefined,
+                            outlineOffset: '-2px',
                           }}
                           onClick={() =>
                             event.pairingId && setOpenPairingId(event.pairingId)
@@ -754,7 +827,7 @@ export function CalendarView({
                           {/* Pairing number floats at the top-left so it doesn't
                               steal space from the day-aligned layover segments. */}
                           <span className="absolute top-0 left-1 text-[10px] font-bold leading-none text-white">
-                            {event.pairing ? label : ''}
+                            {event.pairing ? label : ''} {source.origin === 'Manual' ? 'Manual' : extra ? 'Extra' : source.inReport ? 'Wide' : '?'}
                           </span>
 
                           {/* Trips: one segment per visible day showing that
@@ -776,7 +849,7 @@ export function CalendarView({
                             )}
                           </div>
 
-                          <Button
+                          {!filtered && <Button
                             variant="ghost"
                             size="sm"
                             aria-label="Remove from calendar"
@@ -788,7 +861,7 @@ export function CalendarView({
                             disabled={removeFromCalendarMutation.isPending}
                           >
                             <Trash2 className="h-3 w-3 text-white" />
-                          </Button>
+                          </Button>}
 
                           {/* Tooltip on hover */}
                           <div className="absolute bottom-full left-0 mb-2 px-2 py-1 bg-popover text-popover-foreground text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-10">
@@ -796,6 +869,7 @@ export function CalendarView({
                             {label}
                             {entryCredit(event) > 0 &&
                               `: ${entryCredit(event)} credit hrs`}
+                            <div>{source.label}{added && ' · Added ' + added}</div>
                             {isViolation && (
                               <div className="text-red-300">
                                 ⚠️ FAA Rest Violation
@@ -818,7 +892,7 @@ export function CalendarView({
           <CardHeader>
             <div className="flex items-center justify-between">
               <CardTitle className="text-xl font-semibold text-foreground">
-                Monthly Overview
+                {filtered ? 'Awarded · Wide Report' : 'Proposed · All saved entries'}
               </CardTitle>
               <span className="text-sm text-muted-foreground">
                 {format(viewStart, 'MMM d, yyyy')} – {format(viewEnd, 'MMM d, yyyy')}
@@ -828,7 +902,7 @@ export function CalendarView({
           <CardContent className="p-6">
             {(partialCredit || partialBlock) && (
               <p className="mb-4 text-sm text-muted-foreground">
-                {partialCredit && partialBlock ? 'Credit and block subtotals exclude' : partialCredit ? 'Credit subtotal excludes' : 'Block subtotal excludes'} trips or activities without a verified split across periods.
+                {partialCredit && partialBlock ? 'Credit and block subtotals exclude' : partialCredit ? 'Credit subtotal excludes' : 'Block subtotal excludes'} entries with missing hours or an unverified split across periods.
               </p>
             )}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-6">
@@ -868,7 +942,7 @@ export function CalendarView({
                   </div>
                   <div className="text-right">
                     <div className="text-2xl font-bold text-foreground">
-                      {totalCreditHours.toFixed(2)}
+                      {formatDuration(decimalHoursToMinutes(totalCreditHours), ':')}
                     </div>
                     {latestBidPackage && !partialCredit && <div className={`text-xs px-2 py-1 rounded-full ${
                       totalCreditHours >= userALV
@@ -909,7 +983,7 @@ export function CalendarView({
                   </div>
                   <div className="text-right">
                     <div className="text-2xl font-bold text-foreground">
-                      {totalBlockHours.toFixed(2)}
+                      {formatDuration(decimalHoursToMinutes(totalBlockHours), ':')}
                     </div>
                   </div>
                 </div>

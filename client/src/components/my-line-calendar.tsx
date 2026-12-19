@@ -79,7 +79,7 @@ export function MyLineCalendar({ userId, line: initialLine, report }: Props) {
         if (!selected.has(index)) continue;
         const { start, end } = lineItemTimes(item, line);
         if (item.pairingId !== null) {
-          await api.addToCalendar(userId, item.pairingId, start, end);
+          await api.addToCalendar(userId, item.pairingId, start, end, 'wide');
         } else {
           await api.addCalendarEntry({
             userId,
@@ -88,6 +88,7 @@ export function MyLineCalendar({ userId, line: initialLine, report }: Props) {
             startDate: start,
             endDate: end,
             creditHours: item.creditHours,
+            notes: '[pbs:wide]',
           });
         }
         count++;
@@ -108,6 +109,7 @@ export function MyLineCalendar({ userId, line: initialLine, report }: Props) {
       });
     } finally {
       setBusy(false);
+      queryClient.invalidateQueries({ queryKey: ['wide-calendar-line'] });
       queryClient.invalidateQueries({ queryKey: ['calendar'] });
       queryClient.invalidateQueries({ queryKey: ['calendarEvents'] });
     }

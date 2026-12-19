@@ -508,7 +508,8 @@ export const api = {
     userId: number,
     pairingId: number,
     startDate: Date,
-    endDate: Date
+    endDate: Date,
+    source: 'wide' | 'manual' = 'manual'
   ) => {
     console.log('API: Adding to calendar with params:', {
       userId,
@@ -523,6 +524,7 @@ export const api = {
         body: JSON.stringify({
           userId,
           pairingId,
+          notes: source === 'wide' ? '[pbs:wide]' : '[pbs:manual]',
           startDate: startDate.toISOString(),
           endDate: endDate.toISOString(),
         }),

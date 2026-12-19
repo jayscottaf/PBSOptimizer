@@ -23,6 +23,8 @@ export interface LineForCalendar {
   monthNumber: number;
   category: string;
   seniority: number;
+  totalCreditHours?: number;
+  daysOff?: number | null;
   bidPackageFound: boolean;
   items: LineCalendarItem[];
 }
@@ -80,4 +82,27 @@ export function describeLineItemWhen(
   const endText =
     `${sameDay ? '' : `${SHORT.format(end)} `}${item.releaseTime ?? ''}`.trim();
   return endText ? `${startText} – ${endText}` : startText;
+}
+
+/** A match describes the schedule, not how an older entry was created. */
+export function calendarOrigin(event: {
+  pairing: {pairingNumber: string} | null;
+  kind?: CalendarEntryKind;
+  title?: string | null;
+  startDate: string;
+  notes?: string | null;
+}, line?: LineForCalendar) {
+  const trip = event.pairing?.pairingNumber;
+  const matches = line?.items.some(item => {
+    const sameItem = trip
+      ? item.kind === 'pairing' && item.code === trip
+      : item.kind === event.kind && lineItemTitle(item) === event.title;
+    return sameItem && lineItemTimes(item, line).start.toDateString() ===
+      new Date(event.startDate).toDateString();
+  });
+  const origin = event.notes === '[pbs:wide]' ? 'Wide import'
+    : event.notes === '[pbs:manual]' ? 'Manual' : null;
+  const inReport = matches ?? (origin === 'Wide import');
+  const label = origin ?? (matches ? 'Report match' : line ? 'Not on report' : 'Source unknown');
+  return {inReport, label, origin};
 }
